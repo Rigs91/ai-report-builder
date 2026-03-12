@@ -1,0 +1,27 @@
+﻿# .codex/config.toml
+
+model = "gpt-5.4"
+model_reasoning_effort = "high"
+
+[tools]
+# Keep these conservative first; raise only when the repo is isolated and committed.
+# Prefer project-scoped permissions over machine-wide access.
+
+[profiles.extra_high_planning]
+model = "gpt-5.4"
+model_reasoning_effort = "xhigh"
+
+[profiles.fast_iteration]
+model = "gpt-5.4"
+model_reasoning_effort = "medium"
+
+# Example OpenAI-compatible provider block:
+# [model_providers.local_oss]
+# name = "Local OSS"
+# base_url = "http://localhost:11434/v1"
+# env_key = "DUMMY_API_KEY"
+#
+# To use it:
+# model_provider = "local_oss"
+# model = "gpt-oss-compatible-model-name"
+
