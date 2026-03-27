@@ -1,0 +1,9 @@
+month,cost_center,category,actual_amount,budget_amount,forecast_amount,variance_note,owner
+2026-01,Ops-101,Cloud,"$12,400","$11,800","$12,100",usage spike,M. Diaz
+2026-01,Ops-101,Vendors,"$8,900","$9,400","$9,100",renewal timing,M. Diaz
+2026-01,Sales-220,Travel,"$3,250","$4,000","$3,600",reduced field visits,A. Chen
+2026-02,Sales-220,Travel,"$5,800","$4,200","$5,100",kickoff event,A. Chen
+2026-02,G&A-310,Software,"$7,100","$6,800","$7,000",seat expansion,
+2026-02,G&A-310,Professional Services,"$2,400","$2,100","$2,350",contract support,L. Grant
+2026-03,Ops-101,Cloud,"$13,200","$12,000","$12,800",processing peak,M. Diaz
+2026-03,Sales-220,Travel,"$4,100","$4,300","$4,000",fewer conferences,A. Chen

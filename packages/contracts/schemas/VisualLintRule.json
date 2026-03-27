@@ -1,0 +1,41 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "rule_id": {
+      "title": "Rule Id",
+      "type": "string"
+    },
+    "applies_to": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applies To",
+      "type": "array"
+    },
+    "description": {
+      "title": "Description",
+      "type": "string"
+    },
+    "threshold": {
+      "title": "Threshold",
+      "type": "string"
+    },
+    "severity": {
+      "default": "warning",
+      "enum": [
+        "info",
+        "warning",
+        "error"
+      ],
+      "title": "Severity",
+      "type": "string"
+    }
+  },
+  "required": [
+    "rule_id",
+    "description",
+    "threshold"
+  ],
+  "title": "VisualLintRule",
+  "type": "object"
+}

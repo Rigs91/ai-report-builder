@@ -1,0 +1,73 @@
+{
+  "dataset_id": "broken_schema",
+  "title": "Intentionally broken schema",
+  "description": "Low-quality dataset with mixed date formats, non-numeric placeholders, empty fields, and near-useless columns.",
+  "primary_file": "data.csv",
+  "expected_profile": {
+    "row_count": 7,
+    "column_count": 7,
+    "grain_hint": "one row per record identifier",
+    "candidate_time_fields": [
+      "date_value"
+    ],
+    "candidate_measure_fields": [
+      "amount"
+    ],
+    "candidate_dimension_fields": [
+      "status_flag",
+      "region"
+    ],
+    "quality_score": {
+      "min": 0.35,
+      "max": 0.7
+    },
+    "domain_hypotheses": [
+      "generic operations",
+      "unknown domain"
+    ]
+  },
+  "expected_repairs": {
+    "required_action_kinds": [
+      "parse_datetime",
+      "numeric_coercion_review",
+      "normalize_category_case",
+      "exclude_unusable_field"
+    ],
+    "recommended_action_kinds": [
+      "missing_value_strategy",
+      "constant_field_exclusion"
+    ],
+    "low_confidence_review_expected": true,
+    "max_actions": 8,
+    "notes": [
+      "This dataset should test safe failure behavior and visible caveats."
+    ]
+  },
+  "expected_semantic": {
+    "entity_name": "generic_record_set",
+    "time_grain_hint": "uncertain",
+    "required_dimensions": [
+      "status_flag",
+      "region"
+    ],
+    "required_measures": [
+      "amount"
+    ],
+    "kpi_candidates": [
+      "Record Count",
+      "Valid Amount Total"
+    ]
+  },
+  "acceptable_report_archetypes": [
+    "Diagnostic / Outlier Report"
+  ],
+  "narrative_bounds": {
+    "allow": [
+      "describe data quality limitations and visible anomalies"
+    ],
+    "forbid": [
+      "claim stable metrics without caveats",
+      "infer domain meaning not grounded in the available fields"
+    ]
+  }
+}

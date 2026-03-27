@@ -1,0 +1,26 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "instruction": {
+      "minLength": 4,
+      "title": "Instruction",
+      "type": "string"
+    },
+    "scope": {
+      "default": "full_report",
+      "enum": [
+        "full_report",
+        "summary",
+        "title",
+        "caveats"
+      ],
+      "title": "Scope",
+      "type": "string"
+    }
+  },
+  "required": [
+    "instruction"
+  ],
+  "title": "RefinementRequest",
+  "type": "object"
+}

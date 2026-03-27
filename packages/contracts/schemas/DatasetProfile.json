@@ -1,0 +1,1755 @@
+{
+  "$defs": {
+    "ConfidenceSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "observed_facts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Observed Facts",
+          "type": "array"
+        },
+        "inferred_hypotheses": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Inferred Hypotheses",
+          "type": "array"
+        },
+        "unresolved_ambiguities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unresolved Ambiguities",
+          "type": "array"
+        }
+      },
+      "title": "ConfidenceSummary",
+      "type": "object"
+    },
+    "DataIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "field_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field Name"
+        },
+        "affected_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Affected Fields",
+          "type": "array"
+        },
+        "severity": {
+          "default": "warning",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "recommended_next_action": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recommended Next Action"
+        },
+        "suggested_actions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Actions",
+          "type": "array"
+        },
+        "why_it_matters": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Why It Matters"
+        },
+        "review_surface": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Review Surface"
+        },
+        "operator_action": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operator Action"
+        },
+        "linked_field_names": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Linked Field Names",
+          "type": "array"
+        }
+      },
+      "required": [
+        "code",
+        "title",
+        "description"
+      ],
+      "title": "DataIssue",
+      "type": "object"
+    },
+    "DatasetSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "candidate_measures": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidate Measures",
+          "type": "array"
+        },
+        "candidate_dimensions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidate Dimensions",
+          "type": "array"
+        },
+        "candidate_time_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidate Time Fields",
+          "type": "array"
+        },
+        "candidate_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidate Keys",
+          "type": "array"
+        },
+        "candidate_key_evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidate Key Evidence",
+          "type": "array"
+        },
+        "duplicate_burden": {
+          "$ref": "#/$defs/DuplicateBurden"
+        },
+        "null_burden": {
+          "$ref": "#/$defs/NullBurden"
+        },
+        "time_coverage_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Time Coverage Note"
+        },
+        "report_archetype_hints": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Report Archetype Hints",
+          "type": "array"
+        },
+        "top_opportunities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Top Opportunities",
+          "type": "array"
+        }
+      },
+      "title": "DatasetSummary",
+      "type": "object"
+    },
+    "DateRangeStats": {
+      "additionalProperties": false,
+      "properties": {
+        "min_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Value"
+        },
+        "max_value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Value"
+        },
+        "coverage_ratio": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Ratio"
+        }
+      },
+      "title": "DateRangeStats",
+      "type": "object"
+    },
+    "DomainHypothesis": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "DomainHypothesis",
+      "type": "object"
+    },
+    "DuplicateBurden": {
+      "additionalProperties": false,
+      "properties": {
+        "duplicate_row_count": {
+          "default": 0,
+          "title": "Duplicate Row Count",
+          "type": "integer"
+        },
+        "duplicate_row_ratio": {
+          "default": 0.0,
+          "title": "Duplicate Row Ratio",
+          "type": "number"
+        }
+      },
+      "title": "DuplicateBurden",
+      "type": "object"
+    },
+    "ExtractFamilyCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "score": {
+          "default": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "ExtractFamilyCandidate",
+      "type": "object"
+    },
+    "FieldProfile": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "normalized_name": {
+          "title": "Normalized Name",
+          "type": "string"
+        },
+        "detected_type": {
+          "title": "Detected Type",
+          "type": "string"
+        },
+        "semantic_role": {
+          "default": "unknown",
+          "enum": [
+            "measure",
+            "dimension",
+            "time",
+            "identifier",
+            "text",
+            "unknown"
+          ],
+          "title": "Semantic Role",
+          "type": "string"
+        },
+        "selected_working_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Working Type"
+        },
+        "null_count": {
+          "default": 0,
+          "title": "Null Count",
+          "type": "integer"
+        },
+        "blank_count": {
+          "default": 0,
+          "title": "Blank Count",
+          "type": "integer"
+        },
+        "null_ratio": {
+          "default": 0.0,
+          "title": "Null Ratio",
+          "type": "number"
+        },
+        "unique_count": {
+          "default": 0,
+          "title": "Unique Count",
+          "type": "integer"
+        },
+        "cardinality_ratio": {
+          "default": 0.0,
+          "title": "Cardinality Ratio",
+          "type": "number"
+        },
+        "sample_values": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sample Values",
+          "type": "array"
+        },
+        "top_values": {
+          "items": {
+            "$ref": "#/$defs/ValueFrequency"
+          },
+          "title": "Top Values",
+          "type": "array"
+        },
+        "primitive_type_candidates": {
+          "items": {
+            "$ref": "#/$defs/PrimitiveTypeCandidate"
+          },
+          "title": "Primitive Type Candidates",
+          "type": "array"
+        },
+        "semantic_role_hypotheses": {
+          "items": {
+            "$ref": "#/$defs/SemanticRoleHypothesis"
+          },
+          "title": "Semantic Role Hypotheses",
+          "type": "array"
+        },
+        "length_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/StringLengthStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "numeric_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NumericRangeStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "date_stats": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/DateRangeStats"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Warnings",
+          "type": "array"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "normalized_name",
+        "detected_type"
+      ],
+      "title": "FieldProfile",
+      "type": "object"
+    },
+    "FieldSemantic": {
+      "additionalProperties": false,
+      "properties": {
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "family": {
+          "title": "Family",
+          "type": "string"
+        },
+        "subtype": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subtype"
+        },
+        "role": {
+          "default": "unknown",
+          "enum": [
+            "measure",
+            "dimension",
+            "time",
+            "identifier",
+            "text",
+            "unknown"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "protected": {
+          "default": false,
+          "title": "Protected",
+          "type": "boolean"
+        },
+        "review_required": {
+          "default": false,
+          "title": "Review Required",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "field_name",
+        "label",
+        "family"
+      ],
+      "title": "FieldSemantic",
+      "type": "object"
+    },
+    "GrainHypothesis": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "label"
+      ],
+      "title": "GrainHypothesis",
+      "type": "object"
+    },
+    "IngestionAudit": {
+      "additionalProperties": false,
+      "properties": {
+        "file_type": {
+          "title": "File Type",
+          "type": "string"
+        },
+        "selected_sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Sheet"
+        },
+        "suggested_data_sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Suggested Data Sheet"
+        },
+        "supporting_sheets": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supporting Sheets",
+          "type": "array"
+        },
+        "sheet_selection_confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Sheet Selection Confidence",
+          "type": "string"
+        },
+        "available_sheets": {
+          "items": {
+            "$ref": "#/$defs/WorkbookSheetOption"
+          },
+          "title": "Available Sheets",
+          "type": "array"
+        },
+        "header_confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Header Confidence",
+          "type": "string"
+        },
+        "header_confidence_reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Header Confidence Reasons",
+          "type": "array"
+        },
+        "parse_warnings": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Parse Warnings",
+          "type": "array"
+        },
+        "unnamed_columns": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unnamed Columns",
+          "type": "array"
+        },
+        "duplicate_columns": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Duplicate Columns",
+          "type": "array"
+        },
+        "detected_table_shape": {
+          "default": "single_table",
+          "title": "Detected Table Shape",
+          "type": "string"
+        },
+        "row_count": {
+          "default": 0,
+          "title": "Row Count",
+          "type": "integer"
+        },
+        "column_count": {
+          "default": 0,
+          "title": "Column Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "file_type"
+      ],
+      "title": "IngestionAudit",
+      "type": "object"
+    },
+    "MissingnessEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "null_ratio": {
+          "default": 0.0,
+          "title": "Null Ratio",
+          "type": "number"
+        },
+        "null_count": {
+          "default": 0,
+          "title": "Null Count",
+          "type": "integer"
+        },
+        "blank_count": {
+          "default": 0,
+          "title": "Blank Count",
+          "type": "integer"
+        },
+        "non_null_examples": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Non Null Examples",
+          "type": "array"
+        },
+        "downstream_risk": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Downstream Risk"
+        }
+      },
+      "title": "MissingnessEvidence",
+      "type": "object"
+    },
+    "NullBurden": {
+      "additionalProperties": false,
+      "properties": {
+        "null_cell_count": {
+          "default": 0,
+          "title": "Null Cell Count",
+          "type": "integer"
+        },
+        "total_cell_count": {
+          "default": 0,
+          "title": "Total Cell Count",
+          "type": "integer"
+        },
+        "null_cell_ratio": {
+          "default": 0.0,
+          "title": "Null Cell Ratio",
+          "type": "number"
+        }
+      },
+      "title": "NullBurden",
+      "type": "object"
+    },
+    "NumericRangeStats": {
+      "additionalProperties": false,
+      "properties": {
+        "min_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Value"
+        },
+        "max_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Value"
+        },
+        "mean_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Mean Value"
+        },
+        "median_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Median Value"
+        }
+      },
+      "title": "NumericRangeStats",
+      "type": "object"
+    },
+    "PrimitiveTypeCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "type_name": {
+          "title": "Type Name",
+          "type": "string"
+        },
+        "parse_success_rate": {
+          "default": 0.0,
+          "title": "Parse Success Rate",
+          "type": "number"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "required": [
+        "type_name"
+      ],
+      "title": "PrimitiveTypeCandidate",
+      "type": "object"
+    },
+    "ReadinessDecision": {
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "default": "needs_review",
+          "enum": [
+            "ready",
+            "ready_with_caveats",
+            "needs_review",
+            "blocked"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "title": "ReadinessDecision",
+      "type": "object"
+    },
+    "RepairAction": {
+      "additionalProperties": false,
+      "properties": {
+        "action_id": {
+          "title": "Action Id",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "category": {
+          "default": "field_normalization",
+          "title": "Category",
+          "type": "string"
+        },
+        "target_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Field"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "requires_review": {
+          "default": true,
+          "title": "Requires Review",
+          "type": "boolean"
+        },
+        "recommended": {
+          "default": true,
+          "title": "Recommended",
+          "type": "boolean"
+        },
+        "family_context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Family Context"
+        },
+        "downstream_impact": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Downstream Impact"
+        },
+        "preview_before_examples": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Preview Before Examples",
+          "type": "array"
+        },
+        "preview_after_examples": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Preview After Examples",
+          "type": "array"
+        },
+        "preview_rows_affected": {
+          "default": 0,
+          "title": "Preview Rows Affected",
+          "type": "integer"
+        },
+        "preview_rows_unchanged": {
+          "default": 0,
+          "title": "Preview Rows Unchanged",
+          "type": "integer"
+        },
+        "preview_mapping_summary": {
+          "items": {
+            "$ref": "#/$defs/ValueMapping"
+          },
+          "title": "Preview Mapping Summary",
+          "type": "array"
+        },
+        "preview_parse_success_before": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview Parse Success Before"
+        },
+        "preview_parse_success_after": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview Parse Success After"
+        },
+        "residual_invalid_estimate": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Residual Invalid Estimate"
+        },
+        "issue_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Issue Family"
+        },
+        "operator_summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operator Summary"
+        },
+        "defer_consequence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Defer Consequence"
+        },
+        "decision_mode": {
+          "default": "apply_defer",
+          "enum": [
+            "apply_defer",
+            "modeling_status"
+          ],
+          "title": "Decision Mode",
+          "type": "string"
+        },
+        "recommended_modeling_status": {
+          "anyOf": [
+            {
+              "enum": [
+                "safe",
+                "restricted",
+                "excluded"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recommended Modeling Status"
+        },
+        "allowed_modeling_statuses": {
+          "items": {
+            "enum": [
+              "safe",
+              "restricted",
+              "excluded"
+            ],
+            "type": "string"
+          },
+          "title": "Allowed Modeling Statuses",
+          "type": "array"
+        },
+        "missingness_evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MissingnessEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        }
+      },
+      "required": [
+        "action_id",
+        "kind",
+        "description",
+        "rationale"
+      ],
+      "title": "RepairAction",
+      "type": "object"
+    },
+    "RepairHandoff": {
+      "additionalProperties": false,
+      "properties": {
+        "safe_recommendations": {
+          "items": {
+            "$ref": "#/$defs/RepairAction"
+          },
+          "title": "Safe Recommendations",
+          "type": "array"
+        },
+        "review_required": {
+          "items": {
+            "$ref": "#/$defs/RepairAction"
+          },
+          "title": "Review Required",
+          "type": "array"
+        },
+        "blocked_items": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blocked Items",
+          "type": "array"
+        },
+        "ambiguous_items": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ambiguous Items",
+          "type": "array"
+        },
+        "do_not_auto_apply_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Do Not Auto Apply Notes",
+          "type": "array"
+        },
+        "operator_questions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Operator Questions",
+          "type": "array"
+        },
+        "risk_if_deferred": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Risk If Deferred",
+          "type": "array"
+        }
+      },
+      "title": "RepairHandoff",
+      "type": "object"
+    },
+    "ReportSuitability": {
+      "additionalProperties": false,
+      "properties": {
+        "analysis_type": {
+          "enum": [
+            "summary",
+            "trend",
+            "comparison",
+            "diagnostic",
+            "monitoring"
+          ],
+          "title": "Analysis Type",
+          "type": "string"
+        },
+        "status": {
+          "default": "limited",
+          "enum": [
+            "supported",
+            "limited",
+            "not_recommended"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "analysis_type"
+      ],
+      "title": "ReportSuitability",
+      "type": "object"
+    },
+    "SemanticRoleHypothesis": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "default": "unknown",
+          "enum": [
+            "measure",
+            "dimension",
+            "time",
+            "identifier",
+            "text",
+            "unknown"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Evidence",
+          "type": "array"
+        }
+      },
+      "title": "SemanticRoleHypothesis",
+      "type": "object"
+    },
+    "ShapeHypotheses": {
+      "additionalProperties": false,
+      "properties": {
+        "grain_guess": {
+          "title": "Grain Guess",
+          "type": "string"
+        },
+        "entity_guess": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Entity Guess"
+        },
+        "candidate_primary_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Candidate Primary Key"
+        },
+        "candidate_composite_key": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Candidate Composite Key",
+          "type": "array"
+        },
+        "time_series_readiness": {
+          "default": "limited",
+          "enum": [
+            "supported",
+            "limited",
+            "not_recommended"
+          ],
+          "title": "Time Series Readiness",
+          "type": "string"
+        },
+        "report_suitability": {
+          "items": {
+            "$ref": "#/$defs/ReportSuitability"
+          },
+          "title": "Report Suitability",
+          "type": "array"
+        }
+      },
+      "required": [
+        "grain_guess"
+      ],
+      "title": "ShapeHypotheses",
+      "type": "object"
+    },
+    "StringLengthStats": {
+      "additionalProperties": false,
+      "properties": {
+        "min_length": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Min Length"
+        },
+        "max_length": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Length"
+        },
+        "average_length": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Average Length"
+        }
+      },
+      "title": "StringLengthStats",
+      "type": "object"
+    },
+    "ValueFrequency": {
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "title": "Value",
+          "type": "string"
+        },
+        "count": {
+          "default": 0,
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "title": "ValueFrequency",
+      "type": "object"
+    },
+    "ValueMapping": {
+      "additionalProperties": false,
+      "properties": {
+        "from_value": {
+          "title": "From Value",
+          "type": "string"
+        },
+        "to_value": {
+          "title": "To Value",
+          "type": "string"
+        },
+        "count": {
+          "default": 0,
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from_value",
+        "to_value"
+      ],
+      "title": "ValueMapping",
+      "type": "object"
+    },
+    "WorkbookSheetOption": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "row_count": {
+          "default": 0,
+          "title": "Row Count",
+          "type": "integer"
+        },
+        "column_count": {
+          "default": 0,
+          "title": "Column Count",
+          "type": "integer"
+        },
+        "role": {
+          "default": "other",
+          "enum": [
+            "data",
+            "supporting",
+            "metadata",
+            "other"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "score": {
+          "default": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "recommended": {
+          "default": false,
+          "title": "Recommended",
+          "type": "boolean"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "WorkbookSheetOption",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "DatasetProfile",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "dataset_name": {
+      "title": "Dataset Name",
+      "type": "string"
+    },
+    "preferred_domain": {
+      "default": "auto",
+      "enum": [
+        "healthcare",
+        "auto",
+        "finance",
+        "supply_chain",
+        "commercial"
+      ],
+      "title": "Preferred Domain",
+      "type": "string"
+    },
+    "resolved_domain": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved Domain"
+    },
+    "resolved_entity": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved Entity"
+    },
+    "domain_resolution_summary": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Domain Resolution Summary"
+    },
+    "domain_resolution_confidence": {
+      "default": "medium",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "title": "Domain Resolution Confidence",
+      "type": "string"
+    },
+    "domain_resolution_reasons": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Domain Resolution Reasons",
+      "type": "array"
+    },
+    "auto_lens_applied": {
+      "default": false,
+      "title": "Auto Lens Applied",
+      "type": "boolean"
+    },
+    "row_count": {
+      "title": "Row Count",
+      "type": "integer"
+    },
+    "column_count": {
+      "title": "Column Count",
+      "type": "integer"
+    },
+    "duplicate_row_count": {
+      "default": 0,
+      "title": "Duplicate Row Count",
+      "type": "integer"
+    },
+    "quality_score": {
+      "default": 0.0,
+      "title": "Quality Score",
+      "type": "number"
+    },
+    "grain_guess": {
+      "title": "Grain Guess",
+      "type": "string"
+    },
+    "extract_family": {
+      "default": "unknown_healthcare_extract",
+      "title": "Extract Family",
+      "type": "string"
+    },
+    "row_meaning": {
+      "default": "one row per record",
+      "title": "Row Meaning",
+      "type": "string"
+    },
+    "candidate_measures": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Candidate Measures",
+      "type": "array"
+    },
+    "candidate_dimensions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Candidate Dimensions",
+      "type": "array"
+    },
+    "candidate_time_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Candidate Time Fields",
+      "type": "array"
+    },
+    "domain_hypothesis_labels": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Domain Hypothesis Labels",
+      "type": "array"
+    },
+    "fields": {
+      "items": {
+        "$ref": "#/$defs/FieldProfile"
+      },
+      "title": "Fields",
+      "type": "array"
+    },
+    "issues": {
+      "items": {
+        "$ref": "#/$defs/DataIssue"
+      },
+      "title": "Issues",
+      "type": "array"
+    },
+    "ingestion_audit": {
+      "$ref": "#/$defs/IngestionAudit"
+    },
+    "dataset_summary": {
+      "$ref": "#/$defs/DatasetSummary"
+    },
+    "field_profiles": {
+      "items": {
+        "$ref": "#/$defs/FieldProfile"
+      },
+      "title": "Field Profiles",
+      "type": "array"
+    },
+    "quality_findings": {
+      "items": {
+        "$ref": "#/$defs/DataIssue"
+      },
+      "title": "Quality Findings",
+      "type": "array"
+    },
+    "shape_hypotheses": {
+      "$ref": "#/$defs/ShapeHypotheses"
+    },
+    "domain_hypotheses": {
+      "items": {
+        "$ref": "#/$defs/DomainHypothesis"
+      },
+      "title": "Domain Hypotheses",
+      "type": "array"
+    },
+    "extract_family_candidates": {
+      "items": {
+        "$ref": "#/$defs/ExtractFamilyCandidate"
+      },
+      "title": "Extract Family Candidates",
+      "type": "array"
+    },
+    "grain_hypotheses_ranked": {
+      "items": {
+        "$ref": "#/$defs/GrainHypothesis"
+      },
+      "title": "Grain Hypotheses Ranked",
+      "type": "array"
+    },
+    "field_semantics": {
+      "items": {
+        "$ref": "#/$defs/FieldSemantic"
+      },
+      "title": "Field Semantics",
+      "type": "array"
+    },
+    "protected_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Protected Fields",
+      "type": "array"
+    },
+    "repair_handoff": {
+      "$ref": "#/$defs/RepairHandoff"
+    },
+    "readiness_decision": {
+      "$ref": "#/$defs/ReadinessDecision"
+    },
+    "confidence_summary": {
+      "$ref": "#/$defs/ConfidenceSummary"
+    },
+    "clarification_needed": {
+      "default": false,
+      "title": "Clarification Needed",
+      "type": "boolean"
+    },
+    "clarification_questions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Clarification Questions",
+      "type": "array"
+    },
+    "operator_brief": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Operator Brief",
+      "type": "array"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "dataset_name",
+    "row_count",
+    "column_count",
+    "grain_guess",
+    "ingestion_audit",
+    "dataset_summary",
+    "shape_hypotheses"
+  ],
+  "title": "DatasetProfile",
+  "type": "object"
+}

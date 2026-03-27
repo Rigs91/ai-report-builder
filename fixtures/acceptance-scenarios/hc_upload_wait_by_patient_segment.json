@@ -1,0 +1,31 @@
+{
+  "scenario_id": "hc_upload_wait_by_patient_segment",
+  "title": "Healthcare upload - ED waits by patient segment",
+  "packs": ["fixture", "live", "extended"],
+  "source": {
+    "mode": "upload",
+    "path": "sample datasets/clinical_encounter_demo_500.xlsx",
+    "dataset_label": "clinical_encounter_demo_500.xlsx"
+  },
+  "question": "Which patient segments are experiencing the longest ED waits?",
+  "expected": {
+    "outcome": "complete",
+    "export_html": true,
+    "export_pdf": true,
+    "expected_domain": "healthcare",
+    "expected_entity": "healthcare_encounter",
+    "expected_lead_metric_ids": ["avg_time_to_provider"],
+    "allow_record_count_primary": false,
+    "allowed_primary_visual_kinds": [
+      "bar_chart",
+      "horizontal_bar",
+      "grouped_bar_chart",
+      "dot_plot",
+      "lollipop_chart",
+      "line_chart",
+      "box_plot"
+    ],
+    "requires_chart_capable_primary": true,
+    "expected_section_terms": ["wait", "time to provider", "patient segment"]
+  }
+}

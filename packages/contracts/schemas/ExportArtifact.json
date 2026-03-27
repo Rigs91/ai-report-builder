@@ -1,0 +1,54 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "ExportArtifact",
+      "title": "Title",
+      "type": "string"
+    },
+    "format": {
+      "enum": [
+        "html",
+        "pdf"
+      ],
+      "title": "Format",
+      "type": "string"
+    },
+    "file_path": {
+      "title": "File Path",
+      "type": "string"
+    },
+    "file_name": {
+      "title": "File Name",
+      "type": "string"
+    },
+    "mime_type": {
+      "title": "Mime Type",
+      "type": "string"
+    },
+    "size_bytes": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Size Bytes"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "format",
+    "file_path",
+    "file_name",
+    "mime_type"
+  ],
+  "title": "ExportArtifact",
+  "type": "object"
+}

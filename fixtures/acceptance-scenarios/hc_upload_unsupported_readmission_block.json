@@ -1,0 +1,24 @@
+{
+  "scenario_id": "hc_upload_unsupported_readmission_block",
+  "title": "Healthcare upload - unsupported readmission block",
+  "packs": ["fixture", "live", "extended"],
+  "source": {
+    "mode": "upload",
+    "path": "sample datasets/clinical_encounter_demo_500.xlsx",
+    "dataset_label": "clinical_encounter_demo_500.xlsx"
+  },
+  "question": "What is the 30-day readmission rate by discharge disposition?",
+  "expected": {
+    "outcome": "blocked",
+    "export_html": false,
+    "export_pdf": false,
+    "expected_domain": "healthcare",
+    "expected_entity": "healthcare_encounter",
+    "expected_lead_metric_ids": [],
+    "allow_record_count_primary": false,
+    "allowed_primary_visual_kinds": [],
+    "requires_chart_capable_primary": false,
+    "expected_section_terms": ["readmission", "discharge disposition"],
+    "expected_block_substrings": ["readmission", "unsupported", "cannot", "not available"]
+  }
+}

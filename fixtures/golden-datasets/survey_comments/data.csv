@@ -1,0 +1,9 @@
+response_id,submitted_at,team,score,channel,theme_hint,comment_text,follow_up_requested
+R-001,2026-02-01,Support,9,Email,speed,Fast answer and easy follow up.,No
+R-002,2026-02-03,Support,6,chat,handoff,Had to repeat the issue twice.,yes
+R-003,2026-02-04,Onboarding,8,Email,clarity,Instructions were clear.,No
+R-004,2026-02-05,Onboarding,5,Phone,timing,Wait time felt long before call back.,Yes
+R-005,2026-02-06,Support,7,Chat,clarity,Issue fixed but status updates were sparse.,No
+R-006,2026-02-08,Billing,4,email,billing,Invoice explanation was confusing.,yes
+R-007,2026-02-08,Billing,9,Email,billing,Clear answer and quick fix.,No
+R-008,2026-02-09,Support,3,Chat,escalation,Escalation took too long and nobody owned it.,Yes

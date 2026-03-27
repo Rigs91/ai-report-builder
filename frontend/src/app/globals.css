@@ -1,0 +1,170 @@
+@import "tailwindcss";
+
+:root {
+  --background: #f4efe6;
+  --surface: #fdf9f2;
+  --surface-strong: #fffdf8;
+  --foreground: #1f2c2c;
+  --muted: #627273;
+  --line: rgba(31, 44, 44, 0.12);
+  --line-strong: rgba(31, 44, 44, 0.18);
+  --accent: #1e6a64;
+  --accent-soft: #d5ece8;
+  --warning: #b06a2d;
+  --warning-soft: #f6e6d6;
+  --danger: #8a4747;
+  --danger-soft: #f5d9d6;
+  --shadow: 0 32px 64px rgba(37, 48, 48, 0.12);
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-surface: var(--surface);
+  --color-surface-strong: var(--surface-strong);
+  --color-foreground: var(--foreground);
+  --color-muted: var(--muted);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --color-danger: var(--danger);
+  --color-danger-soft: var(--danger-soft);
+  --font-sans: var(--font-sans);
+  --font-serif: var(--font-display);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans), sans-serif;
+  background-image:
+    radial-gradient(circle at top left, rgba(30, 106, 100, 0.12), transparent 30%),
+    radial-gradient(circle at 85% 20%, rgba(176, 106, 45, 0.09), transparent 26%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.6), transparent 45%);
+  min-height: 100vh;
+}
+
+a {
+  color: inherit;
+}
+
+::selection {
+  background: rgba(30, 106, 100, 0.18);
+}
+
+.glass-panel {
+  background: color-mix(in srgb, var(--surface-strong) 82%, white 18%);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(12px);
+}
+
+.eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.18em;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.section-title {
+  font-family: var(--font-display), serif;
+}
+
+.hero-shell,
+.panel-card {
+  background: color-mix(in srgb, var(--surface-strong) 82%, white 18%);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(12px);
+}
+
+.hero-shell {
+  border-radius: 40px;
+  padding: 2rem;
+}
+
+.panel-card {
+  border-radius: 34px;
+  padding: 1.5rem;
+}
+
+.panel-eyebrow {
+  text-transform: uppercase;
+  letter-spacing: 0.22em;
+  font-size: 0.72rem;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.hero-title,
+.panel-title {
+  font-family: var(--font-display), serif;
+  letter-spacing: -0.03em;
+}
+
+.hero-title {
+  max-width: 11ch;
+  font-size: clamp(2.8rem, 4vw, 4.6rem);
+  line-height: 0.95;
+}
+
+.hero-copy,
+.panel-copy {
+  margin-top: 1rem;
+  max-width: 65ch;
+  color: var(--muted);
+  line-height: 1.7;
+}
+
+.panel-title {
+  margin-top: 0.25rem;
+  font-size: clamp(1.5rem, 2vw, 2rem);
+  line-height: 1.06;
+}
+
+.status-chip {
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--surface-strong) 88%, white 12%);
+  padding: 0.6rem 0.9rem;
+  font-weight: 700;
+}
+
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.9rem;
+}
+
+.report-chart-shell {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.92), rgba(253, 249, 242, 0.88)),
+    radial-gradient(circle at top right, rgba(30, 106, 100, 0.08), transparent 36%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 18px 36px rgba(37, 48, 48, 0.08);
+}
+
+.report-chart-shell canvas {
+  border-radius: 22px;
+}
+
+@media (max-width: 767px) {
+  .hero-shell {
+    padding: 1.5rem;
+  }
+
+  .panel-card {
+    padding: 1.25rem;
+  }
+}

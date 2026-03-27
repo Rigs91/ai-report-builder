@@ -1,0 +1,36 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "dataset_id": {
+      "title": "Dataset Id",
+      "type": "string"
+    },
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "description": {
+      "title": "Description",
+      "type": "string"
+    },
+    "acceptable_report_archetypes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Acceptable Report Archetypes",
+      "type": "array"
+    },
+    "primary_file": {
+      "default": "data.csv",
+      "title": "Primary File",
+      "type": "string"
+    }
+  },
+  "required": [
+    "dataset_id",
+    "title",
+    "description"
+  ],
+  "title": "DemoDatasetInfo",
+  "type": "object"
+}

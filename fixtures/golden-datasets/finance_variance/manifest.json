@@ -1,0 +1,80 @@
+{
+  "dataset_id": "finance_variance",
+  "title": "Finance variance tracking",
+  "description": "Monthly actual, budget, and forecast values with currency-string coercion needs.",
+  "primary_file": "data.csv",
+  "expected_profile": {
+    "row_count": 8,
+    "column_count": 8,
+    "grain_hint": "one row per month, cost center, and category",
+    "candidate_time_fields": [
+      "month"
+    ],
+    "candidate_measure_fields": [
+      "actual_amount",
+      "budget_amount",
+      "forecast_amount"
+    ],
+    "candidate_dimension_fields": [
+      "cost_center",
+      "category",
+      "owner"
+    ],
+    "quality_score": {
+      "min": 0.7,
+      "max": 0.88
+    },
+    "domain_hypotheses": [
+      "finance variance",
+      "budget monitoring"
+    ]
+  },
+  "expected_repairs": {
+    "required_action_kinds": [
+      "numeric_currency_coercion",
+      "parse_date_period"
+    ],
+    "recommended_action_kinds": [
+      "missing_value_strategy"
+    ],
+    "low_confidence_review_expected": true,
+    "max_actions": 6,
+    "notes": [
+      "Currency strings should become deterministic numeric measures in the working layer."
+    ]
+  },
+  "expected_semantic": {
+    "entity_name": "finance_variance",
+    "time_grain_hint": "monthly",
+    "required_dimensions": [
+      "cost_center",
+      "category",
+      "owner"
+    ],
+    "required_measures": [
+      "actual_amount",
+      "budget_amount",
+      "forecast_amount"
+    ],
+    "kpi_candidates": [
+      "Actual Spend",
+      "Budget Variance",
+      "Forecast Variance"
+    ]
+  },
+  "acceptable_report_archetypes": [
+    "Executive Summary",
+    "KPI Performance Report",
+    "Comparison Report",
+    "Diagnostic / Outlier Report"
+  ],
+  "narrative_bounds": {
+    "allow": [
+      "describe variance against budget and forecast by cost center or category"
+    ],
+    "forbid": [
+      "claim business justification beyond the variance note",
+      "invent margin or revenue context not present in the data"
+    ]
+  }
+}

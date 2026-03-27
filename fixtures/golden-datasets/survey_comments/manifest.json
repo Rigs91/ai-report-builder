@@ -1,0 +1,79 @@
+{
+  "dataset_id": "survey_comments",
+  "title": "Survey comments with text",
+  "description": "Structured satisfaction responses with free-text comments and yes/no cleanup needs.",
+  "primary_file": "data.csv",
+  "expected_profile": {
+    "row_count": 8,
+    "column_count": 8,
+    "grain_hint": "one row per survey response",
+    "candidate_time_fields": [
+      "submitted_at"
+    ],
+    "candidate_measure_fields": [
+      "score"
+    ],
+    "candidate_dimension_fields": [
+      "team",
+      "channel",
+      "theme_hint",
+      "follow_up_requested"
+    ],
+    "quality_score": {
+      "min": 0.72,
+      "max": 0.9
+    },
+    "domain_hypotheses": [
+      "survey feedback",
+      "voice of customer",
+      "service quality"
+    ]
+  },
+  "expected_repairs": {
+    "required_action_kinds": [
+      "normalize_category_case",
+      "boolean_standardization"
+    ],
+    "recommended_action_kinds": [
+      "text_field_annotation"
+    ],
+    "low_confidence_review_expected": false,
+    "max_actions": 5,
+    "notes": [
+      "Comment text should be preserved, not summarized away during cleaning."
+    ]
+  },
+  "expected_semantic": {
+    "entity_name": "survey_feedback",
+    "time_grain_hint": "daily",
+    "required_dimensions": [
+      "team",
+      "channel",
+      "theme_hint",
+      "follow_up_requested"
+    ],
+    "required_measures": [
+      "score"
+    ],
+    "kpi_candidates": [
+      "Average Score",
+      "Low Score Rate",
+      "Follow Up Request Rate"
+    ]
+  },
+  "acceptable_report_archetypes": [
+    "Executive Summary",
+    "Comparison Report",
+    "Trend Analysis"
+  ],
+  "narrative_bounds": {
+    "allow": [
+      "describe score distribution and comment-theme patterns",
+      "compare teams or channels on score"
+    ],
+    "forbid": [
+      "infer sentiment beyond comment content",
+      "claim customer retention or churn impact"
+    ]
+  }
+}

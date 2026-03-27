@@ -1,0 +1,31 @@
+{
+  "scenario_id": "hc_upload_complaint_disposition_mix",
+  "title": "Healthcare upload - chief complaint disposition mix",
+  "packs": ["fixture", "live", "extended"],
+  "source": {
+    "mode": "upload",
+    "path": "sample datasets/clinical_encounter_demo_500.xlsx",
+    "dataset_label": "clinical_encounter_demo_500.xlsx"
+  },
+  "question": "Which chief complaints drive the most encounters, and what dispositions follow each complaint?",
+  "expected": {
+    "outcome": "complete",
+    "export_html": true,
+    "export_pdf": true,
+    "expected_domain": "healthcare",
+    "expected_entity": "healthcare_encounter",
+    "expected_lead_metric_ids": ["record_count"],
+    "allow_record_count_primary": true,
+    "allowed_primary_visual_kinds": [
+      "stacked_bar_chart",
+      "percent_stacked_bar",
+      "grouped_bar_chart",
+      "heatmap_table",
+      "matrix_table",
+      "bar_chart",
+      "horizontal_bar"
+    ],
+    "requires_chart_capable_primary": true,
+    "expected_section_terms": ["chief complaint", "disposition", "encounter"]
+  }
+}

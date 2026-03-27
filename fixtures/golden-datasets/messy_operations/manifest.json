@@ -1,0 +1,87 @@
+{
+  "dataset_id": "messy_operations",
+  "title": "Messy operations incident log",
+  "description": "Operational incidents with inconsistent casing, blanks, duplicate rows, and mixed date formats.",
+  "primary_file": "data.csv",
+  "expected_profile": {
+    "row_count": 9,
+    "column_count": 11,
+    "grain_hint": "one row per incident ticket",
+    "candidate_time_fields": [
+      "opened_at",
+      "closed_at"
+    ],
+    "candidate_measure_fields": [
+      "sla_target_hours",
+      "actual_hours"
+    ],
+    "candidate_dimension_fields": [
+      "queue",
+      "owner",
+      "severity",
+      "status",
+      "site"
+    ],
+    "quality_score": {
+      "min": 0.55,
+      "max": 0.82
+    },
+    "domain_hypotheses": [
+      "operations",
+      "service management",
+      "incident response"
+    ]
+  },
+  "expected_repairs": {
+    "required_action_kinds": [
+      "trim_whitespace",
+      "normalize_category_case",
+      "duplicate_warning",
+      "parse_datetime"
+    ],
+    "recommended_action_kinds": [
+      "missing_value_strategy",
+      "status_standardization"
+    ],
+    "low_confidence_review_expected": true,
+    "max_actions": 8,
+    "notes": [
+      "Owner blanks should remain reviewable.",
+      "Duplicate incident row should be surfaced, not silently removed."
+    ]
+  },
+  "expected_semantic": {
+    "entity_name": "incident_operations",
+    "time_grain_hint": "daily",
+    "required_dimensions": [
+      "queue",
+      "severity",
+      "status",
+      "site"
+    ],
+    "required_measures": [
+      "sla_target_hours",
+      "actual_hours"
+    ],
+    "kpi_candidates": [
+      "SLA Breach Rate",
+      "Average Resolution Hours",
+      "Open Incident Count"
+    ]
+  },
+  "acceptable_report_archetypes": [
+    "Operational Monitoring View",
+    "Diagnostic / Outlier Report",
+    "Trend Analysis"
+  ],
+  "narrative_bounds": {
+    "allow": [
+      "identify SLA risk and delayed resolution patterns",
+      "compare incident queues and severity distributions"
+    ],
+    "forbid": [
+      "claim root cause beyond the note text",
+      "state operational improvements that are not evidenced in the records"
+    ]
+  }
+}

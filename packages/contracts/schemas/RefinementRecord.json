@@ -1,0 +1,58 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "RefinementRecord",
+      "title": "Title",
+      "type": "string"
+    },
+    "instruction": {
+      "title": "Instruction",
+      "type": "string"
+    },
+    "scope": {
+      "default": "full_report",
+      "enum": [
+        "full_report",
+        "summary",
+        "title",
+        "caveats"
+      ],
+      "title": "Scope",
+      "type": "string"
+    },
+    "recomputed": {
+      "default": false,
+      "title": "Recomputed",
+      "type": "boolean"
+    },
+    "updated_prompt": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Updated Prompt"
+    },
+    "result_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Result Summary",
+      "type": "array"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "instruction"
+  ],
+  "title": "RefinementRecord",
+  "type": "object"
+}

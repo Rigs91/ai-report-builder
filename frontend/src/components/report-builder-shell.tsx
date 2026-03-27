@@ -1,0 +1,2678 @@
+"use client";
+
+import Link from "next/link";
+import { startTransition, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+
+import {
+  adjustReport,
+  approveRepairs,
+  confirmReportStoryboard,
+  createSession,
+  draftReportIntent,
+  downloadWorkingLayer,
+  exportReportHtml,
+  exportReportPdf,
+  fetchDemoDatasets,
+  fetchReportStatus,
+  fetchSession,
+  fetchWorkingLayerPreview,
+  loadDemoDataset,
+  refineReport,
+  requestReportSuggestions,
+  requestMethodology,
+  requestProfile,
+  requestRepairPlan,
+  requestSemanticModel,
+  rerunReportQc,
+  runEvaluation,
+  startReportGeneration,
+  updateAnalysisContext,
+  updateReportStoryboard,
+  uploadDataset,
+} from "@/lib/api";
+import { useReportStore } from "@/lib/store";
+import type {
+  DemoDatasetInfo,
+  ModuleIssue,
+  RepairAction,
+  RepairActionDecision,
+  ReportGenerationMonitor,
+  ReportStatusSnapshot,
+  RefinementScope,
+  SessionSnapshot,
+  WorkingLayerPreview,
+} from "@/lib/types";
+
+import { IntentStep, type ReportContractConfirmPayload } from "./intent-step";
+import { RepairStep } from "./repair-step";
+import { ReportStep } from "./report-step";
+import { UploadStep } from "./upload-step";
+
+const FALLBACK_DEMO_DATASETS: DemoDatasetInfo[] = [
+  {
+    dataset_id: "messy_operations",
+    title: "Messy operations incident log",
+    description:
+      "Fixture-backed operations dataset with duplicates, nulls, and time-based incident trends for the guided report flow.",
+    acceptable_report_archetypes: [
+      "Operational Monitoring View",
+      "Diagnostic / Outlier Report",
+      "Trend Analysis",
+    ],
+    primary_file: "data.csv",
+  },
+];
+
+const MODULE_ORDER: WorkflowStep[] = ["upload", "repair", "contract", "report"];
+const MODULE_META: Record<
+  "upload" | "repair" | "contract" | "report",
+  { label: string; eyebrow: string; description: string }
+> = {
+  upload: {
+    label: "Analyze",
+    eyebrow: "Module 1",
+    description: "Choose the analysis lens, confirm the dataset sheet, and diagnose the upload before anything is repaired.",
+  },
+  repair: {
+    label: "Fix",
+    eyebrow: "Module 2",
+    description: "Approve reviewable cleanup actions that create the working layer.",
+  },
+  contract: {
+    label: "Define Report",
+    eyebrow: "Module 3",
+    description: "Draft and confirm the report contract that Module 4 will use.",
+  },
+  report: {
+    label: "Plan / Report / Refine",
+    eyebrow: "Module 4",
+    description: "Generate the report, refine it safely, and inspect export and trust details.",
+  },
+};
+
+type ShellTone = "neutral" | "accent" | "warning";
+
+type ShellChip = {
+  label: string;
+  tone?: ShellTone;
+};
+
+type RepairDecisionState = Record<string, RepairActionDecision>;
+
+function actionUsesModelingStatus(action: RepairAction): boolean {
+  return action.decision_mode === "modeling_status";
+}
+
+function repairDecisionDefaults(snapshot: SessionSnapshot | null): RepairDecisionState {
+  const defaults: RepairDecisionState = {};
+  for (const action of snapshot?.repair_plan?.actions ?? []) {
+    if (!action.requires_review) {
+      defaults[action.action_id] = actionUsesModelingStatus(action)
+        ? { action_id: action.action_id, modeling_status: action.recommended_modeling_status ?? "restricted" }
+        : { action_id: action.action_id, decision: "apply" };
+    }
+  }
+  for (const entry of snapshot?.repair_execution_receipt?.entries ?? []) {
+    const matchingAction = (snapshot?.repair_plan?.actions ?? []).find((action) => action.action_id === entry.action_id);
+    if (matchingAction && actionUsesModelingStatus(matchingAction)) {
+      defaults[entry.action_id] = {
+        action_id: entry.action_id,
+        modeling_status:
+          entry.modeling_status ??
+          (entry.operator_decision === "safe" || entry.operator_decision === "restricted" || entry.operator_decision === "excluded"
+            ? entry.operator_decision
+            : matchingAction.recommended_modeling_status ?? "restricted"),
+      };
+      continue;
+    }
+    defaults[entry.action_id] = {
+      action_id: entry.action_id,
+      decision: entry.operator_decision === "defer" ? "defer" : "apply",
+    };
+  }
+  return defaults;
+}
+
+function buildRepairApprovalPayload(
+  snapshot: SessionSnapshot | null,
+  repairDecisions: RepairDecisionState,
+): RepairActionDecision[] {
+  return (snapshot?.repair_plan?.actions ?? [])
+    .filter((action) => action.requires_review || repairDecisions[action.action_id]?.decision === "defer")
+    .map((action) => {
+      const currentDecision = repairDecisions[action.action_id];
+      if (actionUsesModelingStatus(action)) {
+        return {
+          action_id: action.action_id,
+          modeling_status: currentDecision?.modeling_status ?? action.recommended_modeling_status ?? "restricted",
+        };
+      }
+      return {
+        action_id: action.action_id,
+        decision: currentDecision?.decision ?? "apply",
+      };
+    });
+}
+
+type BusyState =
+  | "bootstrapping"
+  | "uploading"
+  | "loading_demo"
+  | "updating_analysis_context"
+  | "recovering_profile"
+  | "recovering_repair_plan"
+  | "approving_repairs"
+  | "loading_working_layer_preview"
+  | "downloading_working_layer"
+  | "building_semantic_model"
+  | "building_report_contract"
+  | "confirming_report_contract"
+  | "generating_report"
+  | "adjusting_report"
+  | "refining_report"
+  | "rerunning_report_qc"
+  | "exporting_html"
+  | "exporting_pdf"
+  | "running_evaluation"
+  | null;
+
+type WorkflowStep = "upload" | "repair" | "contract" | "report";
+type ReportGenerationPollOutcome = {
+  snapshot: SessionSnapshot;
+  backgroundWatchRequired: boolean;
+};
+
+const MUTATING_NAVIGATION_STATES: BusyState[] = [
+  "uploading",
+  "loading_demo",
+  "updating_analysis_context",
+  "recovering_profile",
+  "recovering_repair_plan",
+  "approving_repairs",
+  "building_semantic_model",
+  "building_report_contract",
+  "confirming_report_contract",
+  "generating_report",
+  "adjusting_report",
+  "refining_report",
+  "rerunning_report_qc",
+  "running_evaluation",
+];
+
+const REPORT_CONTRACT_POLL_ATTEMPTS = 180;
+const REPORT_CONTRACT_POLL_INTERVAL_MS = 1000;
+const REPORT_GENERATION_INTERACTIVE_POLL_ATTEMPTS = 60;
+const REPORT_GENERATION_INTERACTIVE_POLL_INTERVAL_MS = 1000;
+const REPORT_GENERATION_BACKGROUND_POLL_INTERVAL_MS = 3000;
+
+function hasCompleteRepairArtifacts(snapshot: SessionSnapshot | null): boolean {
+  return Boolean(
+    snapshot?.repair_plan &&
+      snapshot?.cleaned_dataset &&
+      snapshot?.repair_execution_receipt &&
+      snapshot?.working_layer_summary &&
+      snapshot?.modeling_readiness,
+  );
+}
+
+function hasAnyRepairArtifacts(snapshot: SessionSnapshot | null): boolean {
+  return Boolean(
+    snapshot?.repair_plan ||
+      snapshot?.cleaned_dataset ||
+      snapshot?.repair_execution_receipt ||
+      snapshot?.working_layer_summary ||
+      snapshot?.modeling_readiness,
+  );
+}
+
+function isNavigationLocked(busyState: BusyState): boolean {
+  return MUTATING_NAVIGATION_STATES.includes(busyState);
+}
+
+function currentStep(snapshot: SessionSnapshot | null, moduleIssue: ModuleIssue | null): WorkflowStep {
+  if (moduleIssue?.scope === "upload") {
+    return "upload";
+  }
+
+  if (!snapshot?.profile) {
+    return "upload";
+  }
+
+  if (moduleIssue?.scope === "repair" && !hasCompleteRepairArtifacts(snapshot)) {
+    return "repair";
+  }
+
+  if (!hasCompleteRepairArtifacts(snapshot)) {
+    return "repair";
+  }
+
+  if (!snapshot.report_contract || snapshot.report_contract.status !== "confirmed") {
+    return "contract";
+  }
+
+  return "report";
+}
+
+function deriveModuleIssueFromSnapshot(snapshot: SessionSnapshot | null): ModuleIssue | null {
+  const runState = snapshot?.run_state;
+  if (!snapshot || !runState) {
+    return null;
+  }
+
+  if (runState.module === "upload" && runState.status === "blocked") {
+    return {
+      scope: "upload",
+      kind: "profile_failed",
+      message: runState.last_error ?? "Profile could not complete for the selected workbook sheet.",
+      retry_label: "Retry profile",
+      retry_hint:
+        runState.retry_hint ?? "Try a different sheet or analysis lens, then retry profiling.",
+      details: runState.detail ?? [],
+    };
+  }
+
+  if (
+    runState.module === "repair" &&
+    runState.repair_strategy_status === "blocked" &&
+    !snapshot.repair_plan
+  ) {
+    return {
+      scope: "repair",
+      kind: "strategist_unavailable",
+      message: runState.last_error ?? "Repair strategist is unavailable or returned an invalid response.",
+      retry_label: "Retry repair strategist",
+      retry_hint:
+        runState.retry_hint ?? "Check the strategist provider environment, then retry from the Repair step.",
+      details: runState.detail ?? [],
+    };
+  }
+
+  if ((runState.module as string) === "contract" && runState.report_contract_status === "blocked") {
+    return {
+      scope: "contract",
+      kind: "contract_draft_blocked",
+      message: runState.last_error ?? "Report-contract drafting is blocked.",
+      retry_label: "Retry contract draft",
+      retry_hint: runState.retry_hint ?? "Retry the Module 3 planner after the provider is available.",
+      details: runState.detail ?? [],
+    };
+  }
+
+  if ((runState.module as string) === "report" && runState.status === "blocked") {
+    return {
+      scope: "report",
+      kind: "report_generation_blocked",
+      message: runState.last_error ?? "Report generation is blocked.",
+      retry_label: "Retry report generation",
+      retry_hint:
+        runState.retry_hint ?? "Adjust the storyboard or metric choices, then retry report generation.",
+      details: runState.detail ?? [],
+    };
+  }
+
+  return null;
+}
+
+function uploadName(snapshot: SessionSnapshot | null): string | null {
+  return snapshot?.session.upload_name ?? snapshot?.profile?.dataset_name ?? null;
+}
+
+function defaultPromptForDemo(datasetId: string): string {
+  const promptMap: Record<string, string> = {
+    messy_operations: "Show the current incident trend, SLA risk, and which queue needs the most attention this week.",
+    finance_variance: "Summarize actual spend versus budget and forecast for an executive review.",
+    clean_sales: "Summarize the strongest regions and the current sales trend for leadership.",
+    broken_schema: "Diagnose the data quality risks and the safest usable metrics in this dataset.",
+  };
+  return promptMap[datasetId] ?? "";
+}
+
+function defaultPromptForSnapshot(snapshot: SessionSnapshot | null): string {
+  const safeFields = new Set(snapshot?.working_layer_summary?.modeling_safe_fields ?? []);
+  const extractFamily = snapshot?.profile?.extract_family?.toLowerCase() ?? "";
+  const preferredDomain = snapshot?.session.preferred_domain?.toLowerCase() ?? "";
+
+  if ((preferredDomain === "healthcare" || extractFamily.includes("encounter")) && safeFields.size > 0) {
+    if (safeFields.has("bal_amt") && safeFields.has("payor") && safeFields.has("admit_dttm")) {
+      return "Show encounter volume, financial exposure, and payer mix trends for leadership review.";
+    }
+    return "Show encounter volume, major operational trends, and the most important segment differences for leadership review.";
+  }
+
+  if ((safeFields.has("created_at") || safeFields.has("event_date") || safeFields.has("timestamp")) && safeFields.size > 0) {
+    return "Show the most important trends, drivers, and segment differences for leadership review.";
+  }
+
+  if (safeFields.size > 0) {
+    return "Summarize the main metrics, important differences, and decision-relevant trends for leadership review.";
+  }
+
+  return "";
+}
+
+function mergeSnapshots(
+  incoming: SessionSnapshot,
+  fallback: SessionSnapshot | null,
+  overrides: Partial<SessionSnapshot> = {},
+): SessionSnapshot {
+  const mergedRenderedReport =
+    incoming.rendered_report != null || fallback?.rendered_report != null
+      ? {
+          ...(fallback?.rendered_report ?? {}),
+          ...(incoming.rendered_report ?? {}),
+          blocks: incoming.rendered_report?.blocks ?? fallback?.rendered_report?.blocks,
+          export_artifacts:
+            incoming.rendered_report?.export_artifacts ?? fallback?.rendered_report?.export_artifacts ?? [],
+          available_exports:
+            incoming.rendered_report?.available_exports ?? fallback?.rendered_report?.available_exports,
+        }
+      : null;
+
+  const mergedMethodology =
+    incoming.methodology != null || fallback?.methodology != null
+      ? {
+          ...(fallback?.methodology ?? {}),
+          ...(incoming.methodology ?? {}),
+          profile_highlights: incoming.methodology?.profile_highlights ?? fallback?.methodology?.profile_highlights ?? [],
+          repair_summary: incoming.methodology?.repair_summary ?? fallback?.methodology?.repair_summary ?? [],
+          excluded_fields: incoming.methodology?.excluded_fields ?? fallback?.methodology?.excluded_fields ?? [],
+          semantic_confidence_notes:
+            incoming.methodology?.semantic_confidence_notes ?? fallback?.methodology?.semantic_confidence_notes ?? [],
+          intent_summary: incoming.methodology?.intent_summary ?? fallback?.methodology?.intent_summary ?? [],
+          report_contract_summary:
+            incoming.methodology?.report_contract_summary ?? fallback?.methodology?.report_contract_summary ?? [],
+          report_storyboard_summary:
+            incoming.methodology?.report_storyboard_summary ?? fallback?.methodology?.report_storyboard_summary ?? [],
+          report_plan_summary:
+            incoming.methodology?.report_plan_summary ?? fallback?.methodology?.report_plan_summary ?? [],
+          metric_definitions:
+            incoming.methodology?.metric_definitions ?? fallback?.methodology?.metric_definitions ?? [],
+          render_highlights: incoming.methodology?.render_highlights ?? fallback?.methodology?.render_highlights ?? [],
+          deterministic_boundary:
+            incoming.methodology?.deterministic_boundary ?? fallback?.methodology?.deterministic_boundary ?? [],
+          caveats: incoming.methodology?.caveats ?? fallback?.methodology?.caveats ?? [],
+          lineage_summary:
+            incoming.methodology?.lineage_summary ?? fallback?.methodology?.lineage_summary ?? [],
+          refinement_summary:
+            incoming.methodology?.refinement_summary ?? fallback?.methodology?.refinement_summary ?? [],
+          refinement_history:
+            incoming.methodology?.refinement_history ?? fallback?.methodology?.refinement_history ?? [],
+          export_summary: incoming.methodology?.export_summary ?? fallback?.methodology?.export_summary ?? [],
+          evaluation_summary:
+            incoming.methodology?.evaluation_summary ?? fallback?.methodology?.evaluation_summary ?? [],
+          formula_drilldown:
+            incoming.methodology?.formula_drilldown ?? fallback?.methodology?.formula_drilldown ?? [],
+          report_qc_summary:
+            incoming.methodology?.report_qc_summary ?? fallback?.methodology?.report_qc_summary ?? [],
+        }
+      : null;
+
+  return {
+    ...(fallback ?? {}),
+    ...incoming,
+    session: incoming.session,
+    profile: incoming.profile ?? fallback?.profile ?? null,
+    repair_plan: incoming.repair_plan ?? fallback?.repair_plan ?? null,
+    cleaned_dataset:
+      incoming.cleaned_dataset != null || fallback?.cleaned_dataset != null
+        ? {
+            ...(fallback?.cleaned_dataset ?? {}),
+            ...(incoming.cleaned_dataset ?? {}),
+          }
+        : null,
+    transformation_log: incoming.transformation_log ?? fallback?.transformation_log ?? [],
+    repair_execution_receipt:
+      incoming.repair_execution_receipt != null || fallback?.repair_execution_receipt != null
+        ? {
+            ...(fallback?.repair_execution_receipt ?? {}),
+            ...(incoming.repair_execution_receipt ?? {}),
+            approved_action_ids:
+              incoming.repair_execution_receipt?.approved_action_ids ??
+              fallback?.repair_execution_receipt?.approved_action_ids ??
+              [],
+            applied_action_ids:
+              incoming.repair_execution_receipt?.applied_action_ids ??
+              fallback?.repair_execution_receipt?.applied_action_ids ??
+              [],
+            skipped_action_ids:
+              incoming.repair_execution_receipt?.skipped_action_ids ??
+              fallback?.repair_execution_receipt?.skipped_action_ids ??
+              [],
+            summary:
+              incoming.repair_execution_receipt?.summary ??
+              fallback?.repair_execution_receipt?.summary ??
+              [],
+            entries:
+              incoming.repair_execution_receipt?.entries ??
+              fallback?.repair_execution_receipt?.entries ??
+              [],
+          }
+        : null,
+    working_layer_summary:
+      incoming.working_layer_summary != null || fallback?.working_layer_summary != null
+        ? {
+            ...(fallback?.working_layer_summary ?? {}),
+            ...(incoming.working_layer_summary ?? {}),
+            schema_diff:
+              incoming.working_layer_summary?.schema_diff ??
+              fallback?.working_layer_summary?.schema_diff ??
+              [],
+            protected_fields:
+              incoming.working_layer_summary?.protected_fields ??
+              fallback?.working_layer_summary?.protected_fields ??
+              [],
+            excluded_fields:
+              incoming.working_layer_summary?.excluded_fields ??
+              fallback?.working_layer_summary?.excluded_fields ??
+              [],
+            modeling_safe_fields:
+              incoming.working_layer_summary?.modeling_safe_fields ??
+              fallback?.working_layer_summary?.modeling_safe_fields ??
+              [],
+            restricted_fields:
+              incoming.working_layer_summary?.restricted_fields ??
+              fallback?.working_layer_summary?.restricted_fields ??
+              [],
+            fields:
+              incoming.working_layer_summary?.fields ??
+              fallback?.working_layer_summary?.fields ??
+              [],
+            summary:
+              incoming.working_layer_summary?.summary ??
+              fallback?.working_layer_summary?.summary ??
+              [],
+          }
+        : null,
+    working_layer_preview:
+      incoming.working_layer_preview != null || fallback?.working_layer_preview != null
+        ? {
+            ...(fallback?.working_layer_preview ?? {}),
+            ...(incoming.working_layer_preview ?? {}),
+            visible_columns:
+              incoming.working_layer_preview?.visible_columns ??
+              fallback?.working_layer_preview?.visible_columns ??
+              [],
+            rows:
+              incoming.working_layer_preview?.rows ??
+              fallback?.working_layer_preview?.rows ??
+              [],
+            action_filters:
+              incoming.working_layer_preview?.action_filters ??
+              fallback?.working_layer_preview?.action_filters ??
+              [],
+            field_filters:
+              incoming.working_layer_preview?.field_filters ??
+              fallback?.working_layer_preview?.field_filters ??
+              [],
+            deferred_action_ids:
+              incoming.working_layer_preview?.deferred_action_ids ??
+              fallback?.working_layer_preview?.deferred_action_ids ??
+              [],
+            deferred_summary:
+              incoming.working_layer_preview?.deferred_summary ??
+              fallback?.working_layer_preview?.deferred_summary ??
+              [],
+          }
+        : null,
+    residual_risk_summary:
+      incoming.residual_risk_summary != null || fallback?.residual_risk_summary != null
+        ? {
+            ...(fallback?.residual_risk_summary ?? {}),
+            ...(incoming.residual_risk_summary ?? {}),
+            summary:
+              incoming.residual_risk_summary?.summary ??
+              fallback?.residual_risk_summary?.summary ??
+              [],
+            items:
+              incoming.residual_risk_summary?.items ??
+              fallback?.residual_risk_summary?.items ??
+              [],
+          }
+        : null,
+    modeling_readiness:
+      incoming.modeling_readiness ?? fallback?.modeling_readiness ?? null,
+    semantic_model: incoming.semantic_model ?? fallback?.semantic_model ?? null,
+    report_intent: incoming.report_intent ?? fallback?.report_intent ?? null,
+    report_storyboard:
+      incoming.report_storyboard != null || fallback?.report_storyboard != null
+        ? {
+            ...(fallback?.report_storyboard ?? {}),
+            ...(incoming.report_storyboard ?? {}),
+            blocks: incoming.report_storyboard?.blocks ?? fallback?.report_storyboard?.blocks ?? [],
+            follow_up_questions:
+              incoming.report_storyboard?.follow_up_questions ?? fallback?.report_storyboard?.follow_up_questions ?? [],
+            follow_up_answers:
+              incoming.report_storyboard?.follow_up_answers ?? fallback?.report_storyboard?.follow_up_answers ?? {},
+            caveats: incoming.report_storyboard?.caveats ?? fallback?.report_storyboard?.caveats ?? [],
+            quality_notes: incoming.report_storyboard?.quality_notes ?? fallback?.report_storyboard?.quality_notes ?? [],
+          }
+        : null,
+    intent_brief: incoming.intent_brief ?? fallback?.intent_brief ?? null,
+    report_contract: incoming.report_contract ?? fallback?.report_contract ?? null,
+    report_brief: incoming.report_brief ?? fallback?.report_brief ?? null,
+    report_generation_run: incoming.report_generation_run ?? fallback?.report_generation_run ?? null,
+    report_quality_check: incoming.report_quality_check ?? fallback?.report_quality_check ?? null,
+    methodology: mergedMethodology,
+    report_plan:
+      incoming.report_plan != null || fallback?.report_plan != null
+        ? {
+            ...(fallback?.report_plan ?? {}),
+            ...(incoming.report_plan ?? {}),
+            sections: incoming.report_plan?.sections ?? fallback?.report_plan?.sections,
+            story_title: incoming.report_plan?.story_title ?? fallback?.report_plan?.story_title ?? null,
+            story_subtitle: incoming.report_plan?.story_subtitle ?? fallback?.report_plan?.story_subtitle ?? null,
+            narrative_goals: incoming.report_plan?.narrative_goals ?? fallback?.report_plan?.narrative_goals ?? [],
+            assumptions: incoming.report_plan?.assumptions ?? fallback?.report_plan?.assumptions ?? [],
+          }
+        : null,
+    computed_report_data:
+      incoming.computed_report_data != null || fallback?.computed_report_data != null
+        ? {
+            ...(fallback?.computed_report_data ?? {}),
+            ...(incoming.computed_report_data ?? {}),
+            metrics: incoming.computed_report_data?.metrics ?? fallback?.computed_report_data?.metrics ?? [],
+            visuals: incoming.computed_report_data?.visuals ?? fallback?.computed_report_data?.visuals ?? [],
+            sections: incoming.computed_report_data?.sections ?? fallback?.computed_report_data?.sections ?? [],
+            narrative_summary:
+              incoming.computed_report_data?.narrative_summary ??
+              fallback?.computed_report_data?.narrative_summary ??
+              [],
+            formula_notes:
+              incoming.computed_report_data?.formula_notes ?? fallback?.computed_report_data?.formula_notes ?? [],
+            caveats: incoming.computed_report_data?.caveats ?? fallback?.computed_report_data?.caveats ?? [],
+          }
+        : null,
+    rendered_report: mergedRenderedReport,
+    refinement_history: incoming.refinement_history ?? fallback?.refinement_history ?? [],
+    evaluation_results:
+      incoming.evaluation_results != null || fallback?.evaluation_results != null
+        ? {
+            ...(fallback?.evaluation_results ?? {}),
+            ...(incoming.evaluation_results ?? {}),
+            outcomes: incoming.evaluation_results?.outcomes ?? fallback?.evaluation_results?.outcomes ?? [],
+            summary: incoming.evaluation_results?.summary ?? fallback?.evaluation_results?.summary ?? [],
+          }
+        : null,
+    ...overrides,
+  } as SessionSnapshot;
+}
+
+function mergeReportStatusIntoSnapshot(
+  status: ReportStatusSnapshot,
+  fallback: SessionSnapshot | null,
+): SessionSnapshot {
+  return mergeSnapshots(
+    {
+      ...(fallback ?? {}),
+      session: status.session,
+      run_state: status.run_state ?? null,
+      report_generation_run: status.report_generation_run ?? null,
+    } as SessionSnapshot,
+    fallback,
+  );
+}
+
+function triggerDownload(blob: Blob, fileName: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = objectUrl;
+  anchor.download = fileName;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+function formatElapsedSeconds(totalSeconds: number) {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
+
+function summarizeReportStatusRefreshError(error: unknown) {
+  const rawMessage = error instanceof Error ? error.message : "Unable to refresh session state right now.";
+  const compact = rawMessage.replace(/\s+/g, " ").trim();
+  if (!compact) {
+    return "Unable to refresh session state right now.";
+  }
+  return compact.length > 160 ? `${compact.slice(0, 157)}...` : compact;
+}
+
+function buildReportGenerationStatusMessage(
+  snapshot: SessionSnapshot,
+  monitor: Pick<ReportGenerationMonitor, "mode" | "refreshState" | "errorSummary">,
+) {
+  if (monitor.refreshState === "degraded") {
+    return monitor.errorSummary
+      ? `Still generating. Session refresh is delayed: ${monitor.errorSummary}`
+      : "Still generating. Unable to refresh session state right now.";
+  }
+
+  if (snapshot.report_generation_run?.watchdog_status === "recovering") {
+    return snapshot.report_generation_run.runtime_event ?? "Attempt exceeded lease. Recovering from checkpoint.";
+  }
+  if (snapshot.report_generation_run?.watchdog_status === "blocked") {
+    return snapshot.report_generation_run.stale_reason ?? snapshot.report_generation_run.runtime_event ?? "Report generation was blocked.";
+  }
+
+  const phase =
+    snapshot.report_generation_run?.current_stage ??
+    snapshot.run_state?.progress_phase ??
+    (snapshot.report_generation_run?.status === "running" ? "running_report_generation" : "refreshing_report_state");
+  const label = humanizeToken(phase);
+  return monitor.mode === "background" ? `${label}. Running in the background.` : `${label}.`;
+}
+
+export function ReportBuilderShell() {
+  const {
+    sessionId,
+    snapshot,
+    intentBrief,
+    reportContract,
+    intentPrompt,
+    repairDecisions,
+    error,
+    setSessionId,
+    setSnapshot,
+    setIntentBrief,
+    setReportContract,
+    setIntentPrompt,
+    setRepairDecisions,
+    setError,
+  } = useReportStore();
+  const [storeHydrated, setStoreHydrated] = useState(() => useReportStore.persist.hasHydrated());
+  const [busyState, setBusyState] = useState<BusyState>("bootstrapping");
+  const [demoDatasets, setDemoDatasets] = useState<DemoDatasetInfo[]>(FALLBACK_DEMO_DATASETS);
+  const [focusedStep, setFocusedStep] = useState<WorkflowStep>("upload");
+  const [holdRepairFocus, setHoldRepairFocus] = useState(false);
+  const [moduleIssue, setModuleIssue] = useState<ModuleIssue | null>(null);
+  const [workingLayerPreview, setWorkingLayerPreview] = useState<WorkingLayerPreview | null>(null);
+  const [reportContractPollMessage, setReportContractPollMessage] = useState<string | null>(null);
+  const [reportGenerationPollMessage, setReportGenerationPollMessage] = useState<string | null>(null);
+  const [reportGenerationMonitor, setReportGenerationMonitor] = useState<ReportGenerationMonitor | null>(null);
+  const lastWorkflowStep = useRef<WorkflowStep>("upload");
+  const manualFocusVersion = useRef(0);
+  const suppressAutoAdvance = useRef(false);
+  const autoSemanticKickoffKey = useRef<string | null>(null);
+  const autoContractKickoffKey = useRef<string | null>(null);
+  const autoSuggestionKickoffKey = useRef<string | null>(null);
+  const reportGenerationWatchToken = useRef(0);
+  const latestIntentBriefRef = useRef(intentBrief);
+
+  const effectiveIntentBrief = intentBrief ?? snapshot?.intent_brief ?? null;
+  const effectiveReportContract = reportContract ?? snapshot?.report_contract ?? null;
+  const currentReportQuestion = effectiveReportContract?.raw_prompt?.trim() ?? effectiveIntentBrief?.raw_prompt?.trim() ?? "";
+  const isQuestionStale = Boolean(intentPrompt.trim() && currentReportQuestion && intentPrompt.trim() !== currentReportQuestion);
+  const effectiveSnapshot = useMemo(
+    () =>
+      snapshot
+        ? ({
+            ...snapshot,
+            intent_brief: snapshot.intent_brief ?? effectiveIntentBrief,
+            report_contract: snapshot.report_contract ?? effectiveReportContract ?? null,
+          } as SessionSnapshot)
+        : snapshot,
+    [effectiveIntentBrief, effectiveReportContract, snapshot],
+  );
+
+  useEffect(() => {
+    latestIntentBriefRef.current = intentBrief;
+  }, [intentBrief]);
+
+  const step = currentStep(effectiveSnapshot, moduleIssue);
+  const repairUnlocked = Boolean(effectiveSnapshot?.profile);
+  const contractUnlocked = hasCompleteRepairArtifacts(effectiveSnapshot);
+  const reportUnlocked = effectiveSnapshot?.report_contract?.status === "confirmed";
+
+  useEffect(() => {
+    const persistApi = useReportStore.persist;
+    const finishHydration = () => setStoreHydrated(true);
+    const unsubscribe = persistApi.onFinishHydration(finishHydration);
+
+    if (persistApi.hasHydrated()) {
+      setStoreHydrated(true);
+    } else {
+      void persistApi.rehydrate();
+    }
+
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!storeHydrated) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function bootstrap() {
+      setBusyState("bootstrapping");
+      try {
+        const current = sessionId ? await fetchSession(sessionId) : await createSession();
+        if (cancelled) {
+          return;
+        }
+
+        const bootIssue = deriveModuleIssueFromSnapshot(current);
+        lastWorkflowStep.current = currentStep(current, bootIssue);
+        suppressAutoAdvance.current = false;
+
+        startTransition(() => {
+          setSessionId(current.session.session_id);
+          setSnapshot(current);
+          setIntentBrief(current.intent_brief ?? null);
+          setReportContract(current.report_contract ?? null);
+          setIntentPrompt(current.report_contract?.raw_prompt ?? current.intent_brief?.raw_prompt ?? "");
+          setRepairDecisions(repairDecisionDefaults(current));
+          setWorkingLayerPreview(current.working_layer_preview ?? null);
+          setHoldRepairFocus(Boolean(hasCompleteRepairArtifacts(current) && !current.semantic_model && !current.report_contract));
+          setFocusedStep("upload");
+          setModuleIssue(bootIssue);
+          setError(null);
+        });
+      } catch {
+        if (cancelled) {
+          return;
+        }
+
+        const fresh = await createSession();
+        if (cancelled) {
+          return;
+        }
+
+        lastWorkflowStep.current = "upload";
+        suppressAutoAdvance.current = false;
+
+        startTransition(() => {
+          setSessionId(fresh.session.session_id);
+          setSnapshot(fresh);
+          setIntentBrief(null);
+          setReportContract(null);
+          setIntentPrompt("");
+          setRepairDecisions(repairDecisionDefaults(fresh));
+          setWorkingLayerPreview(fresh.working_layer_preview ?? null);
+          setFocusedStep("upload");
+          setHoldRepairFocus(false);
+          setModuleIssue(null);
+          setError(null);
+        });
+      } finally {
+        if (!cancelled) {
+          setBusyState(null);
+        }
+      }
+    }
+
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    storeHydrated,
+    sessionId,
+    setError,
+    setIntentBrief,
+    setReportContract,
+    setIntentPrompt,
+    setRepairDecisions,
+    setSessionId,
+    setSnapshot,
+  ]);
+
+  useEffect(() => {
+    if (!storeHydrated) {
+      return;
+    }
+
+    let cancelled = false;
+
+    async function loadReferenceData() {
+      try {
+        const demos = await fetchDemoDatasets();
+        if (cancelled) {
+          return;
+        }
+
+        startTransition(() => {
+          setDemoDatasets(demos.length > 0 ? demos : FALLBACK_DEMO_DATASETS);
+        });
+      } catch {
+        if (!cancelled) {
+          startTransition(() => {
+            setDemoDatasets(FALLBACK_DEMO_DATASETS);
+          });
+        }
+      }
+    }
+
+    void loadReferenceData();
+    return () => {
+      cancelled = true;
+    };
+  }, [storeHydrated]);
+
+  const stopReportGenerationWatch = useCallback(() => {
+    reportGenerationWatchToken.current += 1;
+    setReportGenerationMonitor(null);
+    setReportGenerationPollMessage(null);
+  }, []);
+
+  const runTask = useCallback(async (action: Exclude<BusyState, "bootstrapping" | null>, task: () => Promise<void>) => {
+    setBusyState(action);
+    try {
+      await task();
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Something went wrong.");
+    } finally {
+      setBusyState(null);
+      setReportContractPollMessage(null);
+      setReportGenerationPollMessage(null);
+    }
+  }, [setError]);
+
+  async function ensureActiveSessionId(): Promise<string> {
+    if (sessionId) {
+      try {
+        await fetchSession(sessionId);
+        return sessionId;
+      } catch {
+        // fall through to create a new session
+      }
+    }
+
+    const fresh = await createSession();
+    startTransition(() => {
+      setSessionId(fresh.session.session_id);
+      setSnapshot(fresh);
+      setIntentBrief(fresh.intent_brief ?? null);
+      setReportContract(fresh.report_contract ?? null);
+      setIntentPrompt(fresh.report_contract?.raw_prompt ?? fresh.intent_brief?.raw_prompt ?? "");
+      setRepairDecisions(repairDecisionDefaults(fresh));
+      setWorkingLayerPreview(fresh.working_layer_preview ?? null);
+      setHoldRepairFocus(false);
+      setModuleIssue(null);
+    });
+    return fresh.session.session_id;
+  }
+
+  function focusStepManually(target: WorkflowStep) {
+    if (isNavigationLocked(busyState)) {
+      return;
+    }
+    manualFocusVersion.current += 1;
+    suppressAutoAdvance.current = MODULE_ORDER.indexOf(target) < MODULE_ORDER.indexOf(step);
+    setFocusedStep(target);
+  }
+
+  async function buildProfileAndRepairPlan(
+    activeSessionId: string,
+    fallbackSnapshot: SessionSnapshot,
+  ): Promise<SessionSnapshot> {
+    const profiled = await requestProfile(activeSessionId);
+    let hydrated = profiled;
+    if (!profiled.repair_plan) {
+      hydrated = await requestRepairPlan(activeSessionId);
+    }
+    return mergeSnapshots(hydrated, fallbackSnapshot);
+  }
+
+  async function handleUpload(file: File) {
+    setBusyState("uploading");
+    try {
+      const focusVersion = manualFocusVersion.current;
+      suppressAutoAdvance.current = false;
+      const activeSessionId = await ensureActiveSessionId();
+      const uploaded = await uploadDataset(activeSessionId, file);
+
+      startTransition(() => {
+        setSnapshot(uploaded);
+        setIntentBrief(uploaded.intent_brief ?? null);
+        setReportContract(uploaded.report_contract ?? null);
+        setIntentPrompt(uploaded.report_contract?.raw_prompt ?? uploaded.intent_brief?.raw_prompt ?? "");
+        setRepairDecisions(repairDecisionDefaults(uploaded));
+        setWorkingLayerPreview(uploaded.working_layer_preview ?? null);
+        setHoldRepairFocus(false);
+        setModuleIssue(null);
+        setError(null);
+      });
+
+      try {
+        const profiled = await requestProfile(activeSessionId);
+        try {
+          let hydrated = profiled;
+          if (!profiled.repair_plan) {
+            hydrated = await requestRepairPlan(activeSessionId);
+          }
+
+          const merged = mergeSnapshots(hydrated, uploaded);
+          startTransition(() => {
+            setSnapshot(merged);
+            setIntentBrief(null);
+            setReportContract(null);
+            setIntentPrompt("");
+            setRepairDecisions(repairDecisionDefaults(merged));
+            setWorkingLayerPreview(merged.working_layer_preview ?? null);
+            setHoldRepairFocus(false);
+            setModuleIssue(null);
+            if (manualFocusVersion.current === focusVersion) {
+              setFocusedStep("repair");
+            }
+            setError(null);
+          });
+        } catch {
+          const refetched = await fetchSession(activeSessionId).catch(() => profiled);
+          const reconciled = mergeSnapshots(refetched, uploaded);
+          const issue =
+            deriveModuleIssueFromSnapshot(reconciled) ?? {
+              scope: "repair" as const,
+              kind: "strategist_unavailable" as const,
+              message: "Repair strategist is unavailable or returned an invalid response.",
+              retry_label: "Retry repair strategist",
+              retry_hint: "Check the strategist provider environment, then retry from the Repair step.",
+              details: [
+                ...(refetched.run_state?.detail ?? []),
+                refetched.run_state?.retry_hint ?? "",
+              ].filter(Boolean),
+            };
+          startTransition(() => {
+            setSnapshot(reconciled);
+            setIntentBrief(null);
+            setReportContract(null);
+            setIntentPrompt("");
+            setRepairDecisions(repairDecisionDefaults(reconciled));
+            setWorkingLayerPreview(reconciled.working_layer_preview ?? null);
+            setHoldRepairFocus(true);
+            setFocusedStep("repair");
+            setModuleIssue(issue);
+            setError(null);
+          });
+        }
+      } catch (profileError) {
+        const refetched = await fetchSession(activeSessionId).catch(() => uploaded);
+        const message =
+          profileError instanceof Error ? profileError.message : "Profile could not complete.";
+        const issue: ModuleIssue = {
+          scope: "upload",
+          kind: "profile_failed",
+          message: "Profile could not complete for the selected workbook sheet.",
+          retry_label: "Retry profile",
+          retry_hint: "Try a different sheet or analysis lens, then retry profiling.",
+          details: [
+            ...(refetched.ingestion_preview?.parse_warnings ?? []),
+            refetched.run_state?.retry_hint ?? "",
+          ].filter(Boolean),
+        };
+
+        startTransition(() => {
+          setSnapshot(mergeSnapshots(refetched, uploaded));
+          setIntentBrief(null);
+          setReportContract(null);
+          setIntentPrompt("");
+          setRepairDecisions(repairDecisionDefaults(refetched));
+          setWorkingLayerPreview(refetched.working_layer_preview ?? null);
+          setHoldRepairFocus(false);
+          setFocusedStep("upload");
+          setModuleIssue(issue);
+          setError(message);
+        });
+      }
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Upload could not be completed.";
+      startTransition(() => {
+        setError(message);
+      });
+    } finally {
+      setBusyState(null);
+    }
+  }
+
+  async function handleUpdateAnalysisContext(payload: {
+    preferredDomain?: string;
+    selectedSheet?: string | null;
+  }) {
+    await runTask("updating_analysis_context", async () => {
+      const activeSessionId = await ensureActiveSessionId();
+      const nextSnapshot = await updateAnalysisContext(activeSessionId, {
+        preferred_domain: payload.preferredDomain,
+        selected_sheet: payload.selectedSheet,
+        domain_locked_by_user: payload.preferredDomain != null,
+      });
+      startTransition(() => {
+        setSnapshot(nextSnapshot);
+        setIntentBrief(nextSnapshot.intent_brief ?? null);
+        setReportContract(nextSnapshot.report_contract ?? null);
+        setRepairDecisions(repairDecisionDefaults(nextSnapshot));
+        setWorkingLayerPreview(nextSnapshot.working_layer_preview ?? null);
+        setHoldRepairFocus(false);
+      });
+    });
+  }
+
+  async function handleRetryProfile() {
+    if (!sessionId) {
+      return;
+    }
+
+    setBusyState("recovering_profile");
+    try {
+      const focusVersion = manualFocusVersion.current;
+      suppressAutoAdvance.current = false;
+      const current = effectiveSnapshot ?? (await fetchSession(sessionId));
+      const hydrated = await buildProfileAndRepairPlan(sessionId, current);
+      startTransition(() => {
+        setSnapshot(hydrated);
+        setIntentBrief(null);
+        setReportContract(null);
+        setIntentPrompt("");
+        setRepairDecisions(repairDecisionDefaults(hydrated));
+        setWorkingLayerPreview(hydrated.working_layer_preview ?? null);
+        setHoldRepairFocus(false);
+        if (manualFocusVersion.current === focusVersion) {
+          setFocusedStep("repair");
+        }
+        setModuleIssue(null);
+        setError(null);
+      });
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Profile retry could not complete.";
+      const refetched = await fetchSession(sessionId).catch(() => effectiveSnapshot);
+      startTransition(() => {
+        if (refetched) {
+          setSnapshot(mergeSnapshots(refetched, effectiveSnapshot));
+          setRepairDecisions(repairDecisionDefaults(refetched));
+          setWorkingLayerPreview(refetched.working_layer_preview ?? null);
+        }
+        setModuleIssue({
+          scope: "upload",
+          kind: "profile_failed",
+          message: "Profile could not complete after retry.",
+          retry_label: "Retry profile",
+          retry_hint: "Try a different sheet or analysis lens before retrying again.",
+          details: [
+            ...(refetched?.ingestion_preview?.parse_warnings ?? []),
+            refetched?.run_state?.retry_hint ?? "",
+          ].filter(Boolean),
+        });
+        setFocusedStep("upload");
+        setHoldRepairFocus(false);
+        setError(message);
+      });
+    } finally {
+      setBusyState(null);
+    }
+  }
+
+  async function handleRetryRepairPlan() {
+    if (!sessionId) {
+      return;
+    }
+
+    setBusyState("recovering_repair_plan");
+    try {
+      suppressAutoAdvance.current = false;
+      const refreshed = await requestRepairPlan(sessionId);
+      const reconciled = await fetchSession(sessionId).catch(() => refreshed);
+      const nextSnapshot = mergeSnapshots(reconciled, mergeSnapshots(refreshed, effectiveSnapshot));
+      startTransition(() => {
+        setSnapshot(nextSnapshot);
+        setModuleIssue(null);
+        setHoldRepairFocus(true);
+        setFocusedStep("repair");
+        setError(null);
+      });
+    } catch {
+      const refetched = await fetchSession(sessionId).catch(() => effectiveSnapshot);
+      const reconciled = refetched ? mergeSnapshots(refetched, effectiveSnapshot) : effectiveSnapshot;
+      const issue =
+        deriveModuleIssueFromSnapshot(reconciled) ?? {
+          scope: "repair" as const,
+          kind: "strategist_unavailable" as const,
+          message: "Repair strategist is still unavailable.",
+          retry_label: "Retry repair strategist",
+          retry_hint: "Confirm the strategist provider configuration, then retry.",
+          details: [
+            ...(refetched?.run_state?.detail ?? []),
+            refetched?.run_state?.retry_hint ?? "",
+          ].filter(Boolean),
+        };
+      startTransition(() => {
+        if (reconciled) {
+          setSnapshot(reconciled);
+        }
+        setModuleIssue(issue);
+        setFocusedStep("repair");
+        setHoldRepairFocus(true);
+        setError(null);
+      });
+    } finally {
+      setBusyState(null);
+    }
+  }
+
+  async function handleLoadDemo(datasetId: string) {
+    const selectedDemo = demoDatasets.find((demo) => demo.dataset_id === datasetId);
+
+    setBusyState("loading_demo");
+    try {
+      const focusVersion = manualFocusVersion.current;
+      suppressAutoAdvance.current = false;
+      const activeSessionId = await ensureActiveSessionId();
+      const uploaded = await loadDemoDataset(activeSessionId, datasetId);
+      startTransition(() => {
+        setSnapshot(uploaded);
+        setIntentBrief(uploaded.intent_brief ?? null);
+        setReportContract(uploaded.report_contract ?? null);
+        setIntentPrompt(
+          defaultPromptForDemo(selectedDemo?.dataset_id ?? datasetId) ||
+            uploaded.report_contract?.raw_prompt ||
+            uploaded.intent_brief?.raw_prompt ||
+            "",
+        );
+        setRepairDecisions(repairDecisionDefaults(uploaded));
+        setWorkingLayerPreview(uploaded.working_layer_preview ?? null);
+        setHoldRepairFocus(false);
+        setModuleIssue(null);
+        setError(null);
+      });
+
+      try {
+        const hydrated = await buildProfileAndRepairPlan(activeSessionId, uploaded);
+        const nextSnapshot: SessionSnapshot = {
+          ...hydrated,
+          semantic_model: null,
+          intent_brief: hydrated.intent_brief ?? null,
+          methodology: hydrated.methodology ?? null,
+          report_plan: null,
+          computed_report_data: null,
+          rendered_report: null,
+          refinement_history: [],
+          evaluation_results: null,
+        };
+
+        startTransition(() => {
+          setSnapshot(nextSnapshot);
+          setIntentBrief(nextSnapshot.intent_brief ?? null);
+          setReportContract(nextSnapshot.report_contract ?? null);
+          setIntentPrompt(
+            defaultPromptForDemo(selectedDemo?.dataset_id ?? datasetId) ||
+              nextSnapshot.report_contract?.raw_prompt ||
+              nextSnapshot.intent_brief?.raw_prompt ||
+              "",
+          );
+          setRepairDecisions(repairDecisionDefaults(nextSnapshot));
+          setWorkingLayerPreview(nextSnapshot.working_layer_preview ?? null);
+          setHoldRepairFocus(false);
+          setModuleIssue(null);
+          if (manualFocusVersion.current === focusVersion) {
+            setFocusedStep("repair");
+          }
+          setError(null);
+        });
+      } catch {
+        const refetched = await fetchSession(activeSessionId).catch(() => uploaded);
+        const reconciled = mergeSnapshots(refetched, uploaded);
+        const issue =
+          deriveModuleIssueFromSnapshot(reconciled) ?? {
+            scope: "repair" as const,
+            kind: "strategist_unavailable" as const,
+            message: "Repair strategist is unavailable or returned an invalid response.",
+            retry_label: "Retry repair strategist",
+            retry_hint: "Check the strategist provider environment, then retry from the Repair step.",
+            details: [
+              ...(refetched.run_state?.detail ?? []),
+              refetched.run_state?.retry_hint ?? "",
+            ].filter(Boolean),
+          };
+        startTransition(() => {
+          setSnapshot(reconciled);
+          setIntentBrief(null);
+          setReportContract(null);
+          setIntentPrompt("");
+          setRepairDecisions(repairDecisionDefaults(reconciled));
+          setWorkingLayerPreview(reconciled.working_layer_preview ?? null);
+          setHoldRepairFocus(true);
+          setFocusedStep("repair");
+          setModuleIssue(issue);
+          setError(null);
+        });
+      }
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Demo load could not be completed.";
+      startTransition(() => {
+        setError(message);
+      });
+    } finally {
+      setBusyState(null);
+    }
+  }
+
+  async function handleApproveRepairs() {
+    if (!sessionId) {
+      return;
+    }
+
+    setBusyState("approving_repairs");
+    try {
+      const approved = await approveRepairs(
+        sessionId,
+        buildRepairApprovalPayload(effectiveSnapshot, repairDecisions),
+      );
+      const refetched = await fetchSession(sessionId).catch(() => approved);
+      const nextSnapshot = mergeSnapshots(refetched, mergeSnapshots(approved, effectiveSnapshot));
+      const complete = hasCompleteRepairArtifacts(nextSnapshot);
+      const issue: ModuleIssue | null = complete
+        ? null
+        : {
+            scope: "repair",
+            kind: "partial_proof",
+            message: "The working layer was created, but the proof package is incomplete.",
+            retry_label: "Retry approval",
+            retry_hint: "Refresh the session and retry approval to reconcile the proof state.",
+            details: [
+              ...(nextSnapshot.repair_execution_receipt?.summary ?? []),
+              ...(nextSnapshot.residual_risk_summary?.summary ?? []),
+              ...(nextSnapshot.run_state?.detail ?? []),
+            ].filter(Boolean),
+          };
+
+      startTransition(() => {
+        setSnapshot(nextSnapshot);
+        setRepairDecisions(repairDecisionDefaults(nextSnapshot));
+        setWorkingLayerPreview(nextSnapshot.working_layer_preview ?? null);
+        setFocusedStep("repair");
+        setHoldRepairFocus(true);
+        setModuleIssue(issue);
+        setError(complete ? null : "Repair proof is incomplete.");
+      });
+    } catch (caught) {
+      const message = caught instanceof Error ? caught.message : "Repair approval could not complete.";
+      const refetched = await fetchSession(sessionId).catch(() => null);
+      const baseSnapshot = refetched ?? effectiveSnapshot;
+      if (!baseSnapshot) {
+        throw new Error("Repair approval could not reconcile the session state.");
+      }
+      const reconciled = mergeSnapshots(baseSnapshot, effectiveSnapshot);
+      const issue: ModuleIssue = {
+        scope: "repair",
+        kind: "repair_approval_failed",
+        message: "Repair approval failed, but the latest backend state was refetched.",
+        retry_label: "Retry approval",
+        retry_hint: "Review the selected repairs and retry the working-layer build.",
+        details: [
+          ...(reconciled.repair_execution_receipt?.summary ?? []),
+          ...(reconciled.residual_risk_summary?.summary ?? []),
+          ...(refetched?.run_state?.detail ?? []),
+          refetched?.run_state?.retry_hint ?? "",
+        ].filter(Boolean),
+      };
+
+      startTransition(() => {
+        setSnapshot(reconciled);
+        setRepairDecisions(repairDecisionDefaults(reconciled));
+        setWorkingLayerPreview(reconciled.working_layer_preview ?? null);
+        setFocusedStep("repair");
+        setHoldRepairFocus(true);
+        setModuleIssue(issue);
+        setError(message);
+      });
+    } finally {
+      setBusyState(null);
+    }
+  }
+
+  function handleContinueToContract() {
+    setHoldRepairFocus(false);
+    focusStepManually("contract");
+  }
+
+  async function handleBuildSemanticModel() {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("building_semantic_model", async () => {
+      suppressAutoAdvance.current = false;
+      const modeled = await requestSemanticModel(sessionId);
+      startTransition(() => {
+        setSnapshot(mergeSnapshots(modeled, effectiveSnapshot));
+      });
+    });
+  }
+
+  async function pollForReportContract(
+    activeSessionId: string,
+    baselineSnapshot: SessionSnapshot,
+  ): Promise<SessionSnapshot> {
+    const startedAt = Date.now();
+    let latestSnapshot = baselineSnapshot;
+    for (let attempt = 0; attempt < REPORT_CONTRACT_POLL_ATTEMPTS; attempt += 1) {
+      const refreshed = await fetchSession(activeSessionId).catch(() => null);
+      if (refreshed) {
+        latestSnapshot = mergeSnapshots(refreshed, latestSnapshot);
+        const elapsedSeconds = Math.max(1, Math.floor((Date.now() - startedAt) / 1000));
+        const phase =
+          refreshed.run_state?.progress_phase ??
+          (refreshed.report_contract?.status === "drafting" ? "Drafting report contract" : "Refreshing contract state");
+        const timingNote =
+          elapsedSeconds >= 30
+            ? `Elapsed ${formatElapsedSeconds(elapsedSeconds)}. Local models can take up to about 3 minutes.`
+            : `Elapsed ${formatElapsedSeconds(elapsedSeconds)}.`;
+        setReportContractPollMessage(`${phase}. ${timingNote}`);
+        if (latestSnapshot.report_contract && latestSnapshot.report_contract.status !== "drafting") {
+          break;
+        }
+      }
+
+      if (attempt < REPORT_CONTRACT_POLL_ATTEMPTS - 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, REPORT_CONTRACT_POLL_INTERVAL_MS));
+      }
+    }
+
+    if (latestSnapshot.report_contract?.status === "drafting") {
+      throw new Error(
+        "Report-contract drafting exceeded the interactive wait window. Refresh the session if the draft does not appear.",
+      );
+    }
+
+    return latestSnapshot;
+  }
+
+  async function pollForReportGeneration(
+    activeSessionId: string,
+    baselineSnapshot: SessionSnapshot,
+  ): Promise<ReportGenerationPollOutcome> {
+    const startedAtIso = baselineSnapshot.report_generation_run?.started_at ?? null;
+    let latestSnapshot = baselineSnapshot;
+    let lastSuccessfulRefreshAt = Date.now();
+    let consecutiveErrorCount = 0;
+    let errorSummary: string | null = null;
+    setReportGenerationMonitor({
+      mode: "interactive",
+      refreshState: "healthy",
+      startedAt: startedAtIso,
+      lastSuccessfulRefreshAt,
+      errorSummary: null,
+      consecutiveErrorCount: 0,
+    });
+    setReportGenerationPollMessage(
+      buildReportGenerationStatusMessage(latestSnapshot, {
+        mode: "interactive",
+        refreshState: "healthy",
+        errorSummary: null,
+      }),
+    );
+
+    for (let attempt = 0; attempt < REPORT_GENERATION_INTERACTIVE_POLL_ATTEMPTS; attempt += 1) {
+      const refreshed = await fetchReportStatus(activeSessionId).catch((error: unknown) => {
+        errorSummary = summarizeReportStatusRefreshError(error);
+        return null;
+      });
+      if (refreshed) {
+        latestSnapshot = mergeReportStatusIntoSnapshot(refreshed, latestSnapshot);
+        lastSuccessfulRefreshAt = Date.now();
+        consecutiveErrorCount = 0;
+        errorSummary = null;
+        const nextIssue = deriveModuleIssueFromSnapshot(latestSnapshot);
+        startTransition(() => {
+          setSnapshot(latestSnapshot);
+          setModuleIssue(nextIssue);
+        });
+        setReportGenerationMonitor({
+          mode: "interactive",
+          refreshState: "healthy",
+          startedAt: refreshed.report_generation_run?.started_at ?? startedAtIso,
+          lastSuccessfulRefreshAt,
+          errorSummary: null,
+          consecutiveErrorCount: 0,
+        });
+        setReportGenerationPollMessage(
+          buildReportGenerationStatusMessage(latestSnapshot, {
+            mode: "interactive",
+            refreshState: "healthy",
+            errorSummary: null,
+          }),
+        );
+        if (latestSnapshot.report_generation_run && latestSnapshot.report_generation_run.status !== "running") {
+          break;
+        }
+      } else {
+        consecutiveErrorCount += 1;
+        setReportGenerationMonitor({
+          mode: "interactive",
+          refreshState: "degraded",
+          startedAt: latestSnapshot.report_generation_run?.started_at ?? startedAtIso,
+          lastSuccessfulRefreshAt,
+          errorSummary,
+          consecutiveErrorCount,
+        });
+        setReportGenerationPollMessage(
+          buildReportGenerationStatusMessage(latestSnapshot, {
+            mode: "interactive",
+            refreshState: "degraded",
+            errorSummary,
+          }),
+        );
+      }
+
+      if (attempt < REPORT_GENERATION_INTERACTIVE_POLL_ATTEMPTS - 1) {
+        await new Promise((resolve) => window.setTimeout(resolve, REPORT_GENERATION_INTERACTIVE_POLL_INTERVAL_MS));
+      }
+    }
+
+    if (latestSnapshot.report_generation_run?.status === "running") {
+      setReportGenerationMonitor({
+        mode: "background",
+        refreshState: "healthy",
+        startedAt: latestSnapshot.report_generation_run?.started_at ?? startedAtIso,
+        lastSuccessfulRefreshAt,
+        errorSummary: null,
+        consecutiveErrorCount: 0,
+      });
+      setReportGenerationPollMessage(
+        buildReportGenerationStatusMessage(latestSnapshot, {
+          mode: "background",
+          refreshState: "healthy",
+          errorSummary: null,
+        }),
+      );
+      return { snapshot: latestSnapshot, backgroundWatchRequired: true };
+    }
+
+    return { snapshot: latestSnapshot, backgroundWatchRequired: false };
+  }
+
+  const watchReportGenerationInBackground = useCallback(async (activeSessionId: string, baselineSnapshot: SessionSnapshot) => {
+    const watchToken = ++reportGenerationWatchToken.current;
+    let latestSnapshot = baselineSnapshot;
+    let lastSuccessfulRefreshAt = Date.now();
+    let consecutiveErrorCount = 0;
+    let errorSummary: string | null = null;
+
+    setReportGenerationMonitor({
+      mode: "background",
+      refreshState: "healthy",
+      startedAt: baselineSnapshot.report_generation_run?.started_at ?? null,
+      lastSuccessfulRefreshAt,
+      errorSummary: null,
+      consecutiveErrorCount: 0,
+    });
+    setReportGenerationPollMessage(
+      buildReportGenerationStatusMessage(latestSnapshot, {
+        mode: "background",
+        refreshState: "healthy",
+        errorSummary: null,
+      }),
+    );
+
+    while (reportGenerationWatchToken.current === watchToken) {
+      const refreshed = await fetchReportStatus(activeSessionId).catch((error: unknown) => {
+        errorSummary = summarizeReportStatusRefreshError(error);
+        return null;
+      });
+      if (refreshed) {
+        latestSnapshot = mergeReportStatusIntoSnapshot(refreshed, latestSnapshot);
+        lastSuccessfulRefreshAt = Date.now();
+        consecutiveErrorCount = 0;
+        errorSummary = null;
+        const nextIssue = deriveModuleIssueFromSnapshot(latestSnapshot);
+        startTransition(() => {
+          setSnapshot(latestSnapshot);
+          setModuleIssue(nextIssue);
+        });
+        setReportGenerationMonitor({
+          mode: "background",
+          refreshState: "healthy",
+          startedAt: latestSnapshot.report_generation_run?.started_at ?? baselineSnapshot.report_generation_run?.started_at ?? null,
+          lastSuccessfulRefreshAt,
+          errorSummary: null,
+          consecutiveErrorCount: 0,
+        });
+        setReportGenerationPollMessage(
+          buildReportGenerationStatusMessage(latestSnapshot, {
+            mode: "background",
+            refreshState: "healthy",
+            errorSummary: null,
+          }),
+        );
+
+        if (latestSnapshot.report_generation_run && latestSnapshot.report_generation_run.status !== "running") {
+          reportGenerationWatchToken.current += 1;
+          const hydrated = await requestMethodology(activeSessionId).catch(() => fetchSession(activeSessionId));
+          const nextSnapshot = mergeSnapshots(hydrated, latestSnapshot);
+          const nextIssue = deriveModuleIssueFromSnapshot(nextSnapshot);
+          startTransition(() => {
+            setSnapshot(nextSnapshot);
+            setIntentBrief(nextSnapshot.intent_brief ?? latestIntentBriefRef.current ?? null);
+            setReportContract(nextSnapshot.report_contract ?? null);
+            setModuleIssue(nextIssue);
+          });
+          setReportGenerationMonitor(null);
+          setReportGenerationPollMessage(null);
+          if (nextIssue?.scope === "report") {
+            setError(nextIssue.message);
+          } else {
+            setError(null);
+          }
+          return;
+        }
+      } else {
+        consecutiveErrorCount += 1;
+        setReportGenerationMonitor({
+          mode: "background",
+          refreshState: "degraded",
+          startedAt: latestSnapshot.report_generation_run?.started_at ?? baselineSnapshot.report_generation_run?.started_at ?? null,
+          lastSuccessfulRefreshAt,
+          errorSummary,
+          consecutiveErrorCount,
+        });
+        setReportGenerationPollMessage(
+          buildReportGenerationStatusMessage(latestSnapshot, {
+            mode: "background",
+            refreshState: "degraded",
+            errorSummary,
+          }),
+        );
+      }
+
+      await new Promise((resolve) => window.setTimeout(resolve, REPORT_GENERATION_BACKGROUND_POLL_INTERVAL_MS));
+    }
+  }, [setError, setIntentBrief, setModuleIssue, setReportContract, setSnapshot]);
+
+  const queueQuestionDrivenReportContractRefresh = useEffectEvent(async () => {
+    if (!storeHydrated || !sessionId || focusedStep !== "contract" || !contractUnlocked || holdRepairFocus) {
+      return;
+    }
+    if (busyState !== null) {
+      return;
+    }
+    if (moduleIssue?.scope === "contract" && effectiveReportContract?.status === "blocked") {
+      return;
+    }
+
+    const promptToUse = intentPrompt.trim() || effectiveReportContract?.raw_prompt?.trim() || defaultPromptForSnapshot(effectiveSnapshot);
+    if (!intentPrompt.trim() && promptToUse) {
+      startTransition(() => {
+        setIntentPrompt(promptToUse);
+      });
+      return;
+    }
+
+    if (!effectiveSnapshot?.semantic_model) {
+      const semanticKey = `${sessionId}:${effectiveSnapshot?.cleaned_dataset?.version_id ?? effectiveSnapshot?.session.stage ?? "working-layer"}`;
+      if (autoSemanticKickoffKey.current === semanticKey) {
+        return;
+      }
+      autoSemanticKickoffKey.current = semanticKey;
+      await handleBuildSemanticModel();
+      return;
+    }
+
+    const currentContractPrompt = effectiveReportContract?.raw_prompt?.trim() ?? "";
+    const promptIsStale = Boolean(promptToUse && currentContractPrompt && promptToUse !== currentContractPrompt);
+    if (effectiveReportContract?.status === "blocked") {
+      return;
+    }
+    if (effectiveReportContract && !promptIsStale) {
+      return;
+    }
+
+    const contractKey = `${sessionId}:${effectiveSnapshot.semantic_model.generated_at}:${promptToUse}`;
+    if (autoContractKickoffKey.current === contractKey) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      autoContractKickoffKey.current = contractKey;
+      void handleBuildReportContract("question");
+    }, 650);
+    return () => window.clearTimeout(timer);
+  });
+
+  async function handleBuildReportContract(trigger: "manual" | "question" = "manual") {
+    if (!sessionId || !intentPrompt.trim()) {
+      return;
+    }
+
+    await runTask("building_report_contract", async () => {
+      suppressAutoAdvance.current = false;
+      setReportContractPollMessage(
+        trigger === "question"
+          ? "Refreshing draft from updated question..."
+          : "Requesting the report intent and storyboard from the backend...",
+      );
+      const startedSnapshot = await draftReportIntent(sessionId, { prompt: intentPrompt.trim() });
+      const baselineSnapshot = mergeSnapshots(startedSnapshot, effectiveSnapshot);
+      const settledSnapshot = await pollForReportContract(sessionId, baselineSnapshot);
+      const hydrated = await requestMethodology(sessionId).catch(() => settledSnapshot);
+      const nextSnapshot = mergeSnapshots(hydrated, settledSnapshot);
+      const nextIssue = deriveModuleIssueFromSnapshot(nextSnapshot);
+
+      startTransition(() => {
+        setIntentBrief(nextSnapshot.intent_brief ?? null);
+        setReportContract(nextSnapshot.report_contract ?? null);
+        setSnapshot(nextSnapshot);
+        setModuleIssue(nextIssue);
+        setReportContractPollMessage(null);
+      });
+    });
+  }
+
+  const handleGenerateReportSuggestions = useCallback(async (trigger: "manual" | "auto" = "manual") => {
+    if (!sessionId) {
+      return;
+    }
+
+    const promptToUse =
+      intentPrompt.trim()
+      || effectiveReportContract?.raw_prompt?.trim()
+      || defaultPromptForSnapshot(effectiveSnapshot)
+      || undefined;
+    const currentSuggestions =
+      effectiveReportContract?.suggested_questions
+      ?? effectiveSnapshot?.report_intent?.suggested_questions
+      ?? [];
+
+    await runTask("building_report_contract", async () => {
+      suppressAutoAdvance.current = false;
+      setReportContractPollMessage(
+        trigger === "auto"
+          ? "Generating grounded questions from the semantic model..."
+          : "Refreshing grounded questions...",
+      );
+      const refreshed = await requestReportSuggestions(sessionId, {
+        prompt: promptToUse,
+        excluded_questions: trigger === "manual" ? currentSuggestions.map((item) => item.question) : [],
+        prior_batch_id: currentSuggestions[0]?.suggestion_batch_id ?? null,
+        desired_count: 4,
+      });
+      const hydrated = await requestMethodology(sessionId).catch(() => refreshed);
+      const nextSnapshot = mergeSnapshots(hydrated, mergeSnapshots(refreshed, effectiveSnapshot));
+      const nextIssue = deriveModuleIssueFromSnapshot(nextSnapshot);
+      startTransition(() => {
+        setIntentBrief(nextSnapshot.intent_brief ?? null);
+        setReportContract(nextSnapshot.report_contract ?? null);
+        setSnapshot(nextSnapshot);
+        setModuleIssue(nextIssue);
+        if (!intentPrompt.trim() && nextSnapshot.report_contract?.raw_prompt?.trim()) {
+          setIntentPrompt(nextSnapshot.report_contract.raw_prompt.trim());
+        }
+        setReportContractPollMessage(null);
+      });
+    });
+  }, [
+    effectiveReportContract,
+    effectiveSnapshot,
+    intentPrompt,
+    runTask,
+    sessionId,
+    setIntentBrief,
+    setIntentPrompt,
+    setReportContract,
+    setSnapshot,
+  ]);
+
+  async function handleConfirmReportContract(payload: ReportContractConfirmPayload = {}) {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("confirming_report_contract", async () => {
+      try {
+        const confirmed = await confirmReportStoryboard(sessionId, payload);
+        const hydrated = await requestMethodology(sessionId).catch(() => confirmed);
+        const nextSnapshot = mergeSnapshots(hydrated, mergeSnapshots(confirmed, effectiveSnapshot));
+        const nextIssue = deriveModuleIssueFromSnapshot(nextSnapshot);
+
+        startTransition(() => {
+          setIntentBrief(nextSnapshot.intent_brief ?? effectiveIntentBrief);
+          setReportContract(nextSnapshot.report_contract ?? null);
+          setSnapshot(nextSnapshot);
+          setModuleIssue(nextIssue);
+        });
+      } catch (caught) {
+        const message =
+          caught instanceof Error ? caught.message : "The report contract could not be confirmed.";
+        startTransition(() => {
+          setModuleIssue({
+            scope: "contract",
+            kind: "contract_confirm_failed",
+            message,
+            retry_label: "Review contract edits",
+            retry_hint: "Adjust the report question, field choices, or archetype, then confirm again.",
+            details: [],
+          });
+        });
+        throw caught;
+      }
+    });
+  }
+
+  async function handleUpdateReportStoryboard(payload: {
+    story_title?: string;
+    subtitle?: string | null;
+    report_mode?: string;
+    blocks?: NonNullable<SessionSnapshot["report_storyboard"]>["blocks"];
+  }) {
+    if (!sessionId) {
+      return;
+    }
+
+    stopReportGenerationWatch();
+    setBusyState("adjusting_report");
+    setError(null);
+    let handedOffToBackground = false;
+    try {
+      const adjusted = await adjustReport(sessionId, payload);
+      const baselineSnapshot = mergeSnapshots(adjusted, effectiveSnapshot);
+      const settled = await pollForReportGeneration(sessionId, baselineSnapshot);
+      const settledSnapshot = settled.snapshot;
+      if (settled.backgroundWatchRequired) {
+        handedOffToBackground = true;
+        const nextIssue = deriveModuleIssueFromSnapshot(settledSnapshot);
+        startTransition(() => {
+          setSnapshot(settledSnapshot);
+          setIntentBrief(settledSnapshot.intent_brief ?? intentBrief ?? null);
+          setReportContract(settledSnapshot.report_contract ?? null);
+          setModuleIssue(nextIssue);
+        });
+        setBusyState(null);
+        void watchReportGenerationInBackground(sessionId, settledSnapshot);
+        return;
+      }
+      const hydrated = await requestMethodology(sessionId).catch(() => settledSnapshot);
+      const nextSnapshot = mergeSnapshots(hydrated, settledSnapshot);
+      const nextIssue = deriveModuleIssueFromSnapshot(nextSnapshot);
+      startTransition(() => {
+        setSnapshot(nextSnapshot);
+        setIntentBrief(nextSnapshot.intent_brief ?? intentBrief ?? null);
+        setReportContract(nextSnapshot.report_contract ?? null);
+        setModuleIssue(nextIssue);
+      });
+      setError(null);
+    } catch (caught) {
+      setReportGenerationMonitor(null);
+      setReportGenerationPollMessage(null);
+      setError(caught instanceof Error ? caught.message : "Something went wrong.");
+    } finally {
+      if (!handedOffToBackground) {
+        setBusyState(null);
+        setReportContractPollMessage(null);
+        setReportGenerationPollMessage(null);
+      }
+    }
+  }
+
+  useEffect(() => {
+    autoSemanticKickoffKey.current = null;
+    autoContractKickoffKey.current = null;
+    autoSuggestionKickoffKey.current = null;
+  }, [sessionId, effectiveSnapshot?.cleaned_dataset?.version_id]);
+
+  useEffect(() => {
+    if (!storeHydrated || !sessionId || focusedStep !== "contract" || !contractUnlocked || holdRepairFocus) {
+      return;
+    }
+    if (busyState !== null) {
+      return;
+    }
+    if (!effectiveSnapshot?.semantic_model) {
+      return;
+    }
+    const visibleSuggestions =
+      effectiveReportContract?.suggested_questions
+      ?? effectiveSnapshot.report_intent?.suggested_questions
+      ?? [];
+    if (visibleSuggestions.length >= 3) {
+      return;
+    }
+    const promptToUse =
+      intentPrompt.trim()
+      || effectiveReportContract?.raw_prompt?.trim()
+      || defaultPromptForSnapshot(effectiveSnapshot)
+      || "Suggest the strongest grounded report questions this dataset can answer.";
+    const suggestionKey = `${sessionId}:${effectiveSnapshot.semantic_model.generated_at}:${promptToUse}`;
+    if (autoSuggestionKickoffKey.current === suggestionKey) {
+      return;
+    }
+    autoSuggestionKickoffKey.current = suggestionKey;
+    void handleGenerateReportSuggestions("auto");
+  }, [
+    busyState,
+    contractUnlocked,
+    effectiveReportContract,
+    effectiveSnapshot,
+    focusedStep,
+    handleGenerateReportSuggestions,
+    holdRepairFocus,
+    intentPrompt,
+    sessionId,
+    storeHydrated,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      reportGenerationWatchToken.current += 1;
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!storeHydrated || !sessionId) {
+      return;
+    }
+
+    const reportGenerationRun = effectiveSnapshot?.report_generation_run;
+    if (reportGenerationRun?.status === "running") {
+      if (busyState === "generating_report" || reportGenerationMonitor) {
+        return;
+      }
+      void watchReportGenerationInBackground(sessionId, effectiveSnapshot as SessionSnapshot);
+      return;
+    }
+
+    if (reportGenerationMonitor) {
+      stopReportGenerationWatch();
+    }
+  }, [
+    busyState,
+    effectiveSnapshot,
+    reportGenerationMonitor,
+    sessionId,
+    stopReportGenerationWatch,
+    storeHydrated,
+    watchReportGenerationInBackground,
+  ]);
+
+  useEffect(() => {
+    if (!storeHydrated || !sessionId || focusedStep !== "contract" || !contractUnlocked || holdRepairFocus || busyState !== null) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      void queueQuestionDrivenReportContractRefresh();
+    }, 650);
+    return () => window.clearTimeout(timer);
+  }, [
+    busyState,
+    contractUnlocked,
+    focusedStep,
+    holdRepairFocus,
+    intentPrompt,
+    sessionId,
+    storeHydrated,
+  ]);
+
+  async function handleGenerateReport(payload?: { report_mode?: string }) {
+    if (!sessionId) {
+      return;
+    }
+
+    stopReportGenerationWatch();
+    setBusyState("generating_report");
+    setError(null);
+    try {
+      setReportGenerationPollMessage("Starting AI report generation...");
+      let baselineSnapshot = effectiveSnapshot;
+      const requestedReportMode = payload?.report_mode;
+      const currentReportMode = effectiveSnapshot?.report_storyboard?.report_mode ?? "executive";
+      if (requestedReportMode && requestedReportMode !== currentReportMode) {
+        const updated = await updateReportStoryboard(sessionId, { report_mode: requestedReportMode });
+        baselineSnapshot = mergeSnapshots(updated, baselineSnapshot);
+      }
+      const started = await startReportGeneration(sessionId);
+      baselineSnapshot = mergeSnapshots(started, baselineSnapshot);
+      const settled = await pollForReportGeneration(sessionId, baselineSnapshot);
+      const settledSnapshot = settled.snapshot;
+      if (settled.backgroundWatchRequired) {
+        const nextIssue = deriveModuleIssueFromSnapshot(settledSnapshot);
+        startTransition(() => {
+          setSnapshot(settledSnapshot);
+          setIntentBrief(settledSnapshot.intent_brief ?? intentBrief ?? null);
+          setReportContract(settledSnapshot.report_contract ?? null);
+          setModuleIssue(nextIssue);
+        });
+        setBusyState(null);
+        void watchReportGenerationInBackground(sessionId, settledSnapshot);
+        return;
+      }
+      const hydrated = await requestMethodology(sessionId).catch(() => settledSnapshot);
+      const nextSnapshot = mergeSnapshots(hydrated, settledSnapshot);
+      const nextIssue = deriveModuleIssueFromSnapshot(nextSnapshot);
+
+      startTransition(() => {
+        setSnapshot(nextSnapshot);
+        setIntentBrief(nextSnapshot.intent_brief ?? intentBrief ?? null);
+        setReportContract(nextSnapshot.report_contract ?? null);
+        setModuleIssue(nextIssue);
+      });
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Something went wrong.");
+      setReportGenerationMonitor(null);
+      setReportGenerationPollMessage(null);
+    } finally {
+      setBusyState(null);
+    }
+  }
+
+  async function handleRefineReport(instruction: string, scope: RefinementScope) {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("refining_report", async () => {
+      const refined = await refineReport(sessionId, instruction, scope);
+      const hydrated = await requestMethodology(sessionId).catch(() => refined);
+      startTransition(() => {
+        setSnapshot(mergeSnapshots(hydrated, mergeSnapshots(refined, effectiveSnapshot)));
+      });
+    });
+  }
+
+  async function handleRerunReportQc() {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("rerunning_report_qc", async () => {
+      const reran = await rerunReportQc(sessionId);
+      const hydrated = await requestMethodology(sessionId).catch(() => reran);
+      const nextSnapshot = mergeSnapshots(hydrated, mergeSnapshots(reran, effectiveSnapshot));
+      const nextIssue = deriveModuleIssueFromSnapshot(nextSnapshot);
+      startTransition(() => {
+        setSnapshot(nextSnapshot);
+        setModuleIssue(nextIssue);
+      });
+    });
+  }
+
+  async function handleExportHtml() {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("exporting_html", async () => {
+      const artifact = await exportReportHtml(sessionId);
+      triggerDownload(artifact.blob, artifact.fileName);
+      const hydrated = await requestMethodology(sessionId).catch(() => fetchSession(sessionId));
+      startTransition(() => {
+        setSnapshot(mergeSnapshots(hydrated, effectiveSnapshot));
+      });
+    });
+  }
+
+  async function handleExportPdf() {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("exporting_pdf", async () => {
+      const artifact = await exportReportPdf(sessionId);
+      triggerDownload(artifact.blob, artifact.fileName);
+      const hydrated = await requestMethodology(sessionId).catch(() => fetchSession(sessionId));
+      startTransition(() => {
+        setSnapshot(mergeSnapshots(hydrated, effectiveSnapshot));
+      });
+    });
+  }
+
+  async function handleRunEvaluation() {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("running_evaluation", async () => {
+      const evaluated = await runEvaluation(sessionId);
+      const hydrated = await requestMethodology(sessionId).catch(() => evaluated);
+      startTransition(() => {
+        setSnapshot(mergeSnapshots(hydrated, mergeSnapshots(evaluated, effectiveSnapshot)));
+      });
+    });
+  }
+
+  async function handleDownloadWorkingLayer() {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("downloading_working_layer", async () => {
+      const artifact = await downloadWorkingLayer(sessionId);
+      triggerDownload(artifact.blob, artifact.fileName);
+    });
+  }
+
+  async function handleLoadWorkingLayerPreview(filters: {
+    mode?: "all" | "changed_only";
+    actionId?: string | null;
+    fieldName?: string | null;
+  }) {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("loading_working_layer_preview", async () => {
+      const preview = await fetchWorkingLayerPreview(sessionId, {
+        mode: filters.mode,
+        action_id: filters.actionId ?? undefined,
+        field_name: filters.fieldName ?? undefined,
+      });
+      startTransition(() => {
+        setWorkingLayerPreview(preview);
+      });
+    });
+  }
+
+  function setRepairDecision(actionId: string, decision: RepairActionDecision) {
+    setRepairDecisions((current) => ({
+      ...current,
+      [actionId]: decision,
+    }));
+  }
+
+  function canFocusStep(target: WorkflowStep) {
+    if (isNavigationLocked(busyState)) {
+      return target === focusedStep;
+    }
+    if (target === "upload") {
+      return true;
+    }
+    if (target === "repair") {
+      return Boolean(effectiveSnapshot?.profile) || hasAnyRepairArtifacts(effectiveSnapshot) || moduleIssue?.scope === "repair";
+    }
+    if (target === "contract") {
+      return hasCompleteRepairArtifacts(effectiveSnapshot) && !holdRepairFocus;
+    }
+    return reportUnlocked && !holdRepairFocus;
+  }
+
+  useEffect(() => {
+    const tryingToMovePastRepairHold =
+      holdRepairFocus &&
+      effectiveSnapshot?.repair_execution_receipt &&
+      MODULE_ORDER.indexOf(focusedStep) > MODULE_ORDER.indexOf("repair");
+
+    if (tryingToMovePastRepairHold) {
+      setFocusedStep("repair");
+      lastWorkflowStep.current = step;
+      return;
+    }
+    const previousWorkflowIndex = MODULE_ORDER.indexOf(lastWorkflowStep.current);
+    const focusedUnlocked =
+      focusedStep === "upload"
+        ? true
+        : focusedStep === "repair"
+          ? repairUnlocked
+          : focusedStep === "contract"
+            ? contractUnlocked
+            : reportUnlocked;
+    const currentWorkflowIndex = MODULE_ORDER.indexOf(step);
+    if (!focusedUnlocked || (!suppressAutoAdvance.current && currentWorkflowIndex > previousWorkflowIndex)) {
+      setFocusedStep(step);
+    }
+    lastWorkflowStep.current = step;
+  }, [
+    busyState,
+    effectiveSnapshot?.repair_execution_receipt,
+    focusedStep,
+    holdRepairFocus,
+    moduleIssue,
+    repairUnlocked,
+    reportUnlocked,
+    contractUnlocked,
+    step,
+  ]);
+
+  useEffect(() => {
+    setWorkingLayerPreview(effectiveSnapshot?.working_layer_preview ?? null);
+  }, [
+    effectiveSnapshot?.cleaned_dataset?.version_id,
+    effectiveSnapshot?.working_layer_preview,
+    effectiveSnapshot?.working_layer_preview?.generated_at,
+  ]);
+
+  if (!storeHydrated) {
+    return (
+      <main className="min-h-screen">
+        <div className="mx-auto flex min-h-screen w-full max-w-[1480px] items-center justify-center px-5 py-6 lg:px-8">
+          <div className="w-full max-w-3xl rounded-[28px] border border-line bg-white/85 p-8 shadow-[0_28px_60px_rgba(30,106,100,0.08)]">
+            <p className="eyebrow">AI First Report Builder</p>
+            <h1 className="section-title mt-2 text-3xl text-foreground">Restoring the local session</h1>
+            <p className="mt-3 max-w-2xl text-sm leading-7 text-muted">
+              Loading the saved session pointer before bootstrapping the interactive workflow.
+            </p>
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="min-h-screen">
+      <div className="mx-auto w-full max-w-[1480px] px-5 py-6 lg:px-8">
+        <div className="space-y-6">
+          <SessionHeader
+            datasetName={uploadName(effectiveSnapshot) ?? "No dataset loaded"}
+            currentStage={effectiveSnapshot?.session.stage ?? "bootstrapping"}
+            moduleMeta={MODULE_META[focusedStep]}
+            title={shellHeaderTitle(focusedStep, effectiveSnapshot)}
+            subtitle={shellHeaderSubtitle(focusedStep, effectiveSnapshot)}
+            chips={buildShellHeaderChips(focusedStep, effectiveSnapshot, effectiveReportContract)}
+          />
+
+          {error ? (
+            <div className="rounded-[24px] bg-rose-50 px-4 py-3 text-sm text-rose-900">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <p>{error}</p>
+                <div className="flex flex-wrap gap-2">
+                  {!moduleIssue && error.toLowerCase().includes("profile") ? (
+                    <button
+                      type="button"
+                      data-testid="retry-profile"
+                      className="rounded-full bg-rose-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-800"
+                      onClick={() => void handleRetryProfile()}
+                    >
+                      Retry profile
+                    </button>
+                  ) : null}
+                  {!moduleIssue && error.toLowerCase().includes("strategist") ? (
+                    <button
+                      type="button"
+                      data-testid="retry-repair-strategist"
+                      className="rounded-full bg-rose-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-rose-800"
+                      onClick={() => void handleRetryRepairPlan()}
+                    >
+                      Retry repair strategist
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
+          {moduleIssue ? (
+            <div className="rounded-[24px] border border-warning/30 bg-warning-soft/35 px-4 py-3 text-sm text-stone-800">
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+                <div className="space-y-1">
+                  <p className="font-semibold text-stone-900">{moduleIssue.message}</p>
+                  {moduleIssue.retry_hint ? <p className="text-sm text-stone-700">{moduleIssue.retry_hint}</p> : null}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {moduleIssue.scope === "upload" && handleRetryProfile ? (
+                    <button
+                      type="button"
+                      data-testid="retry-profile-banner"
+                      className="rounded-full bg-stone-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-stone-800"
+                      onClick={() => void handleRetryProfile()}
+                    >
+                      {moduleIssue.retry_label}
+                    </button>
+                  ) : null}
+                  {moduleIssue.scope === "repair" &&
+                  (moduleIssue.kind === "strategist_unavailable" || moduleIssue.kind === "partial_proof") ? (
+                    <button
+                      type="button"
+                      data-testid="retry-repair-strategist-banner"
+                      className="rounded-full bg-stone-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-stone-800"
+                      onClick={() => void handleRetryRepairPlan()}
+                    >
+                      {moduleIssue.retry_label}
+                    </button>
+                  ) : null}
+                  {moduleIssue.scope === "repair" && moduleIssue.kind === "repair_approval_failed" ? (
+                    <button
+                      type="button"
+                      data-testid="retry-repair-approval-banner"
+                      className="rounded-full bg-stone-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-stone-800"
+                      onClick={() => void handleApproveRepairs()}
+                    >
+                      {moduleIssue.retry_label}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          ) : null}
+
+          <SlimModuleStepper
+            currentStep={focusedStep}
+            resolvedStep={step}
+            canFocusStep={canFocusStep}
+            onFocusStep={focusStepManually}
+          />
+
+          <StepTrustStrip
+            label={`${MODULE_META[focusedStep].label} trust strip`}
+            summary={buildTrustStripSummary(focusedStep, effectiveSnapshot, effectiveReportContract)}
+            items={buildTrustStripItems(focusedStep, effectiveSnapshot, effectiveReportContract)}
+          />
+
+          {focusedStep === "upload" ? (
+            <UploadStep
+              key={`${effectiveSnapshot?.profile?.generated_at ?? "empty"}:${uploadName(effectiveSnapshot) ?? "no-upload"}`}
+              profile={effectiveSnapshot?.profile ?? null}
+              ingestionPreview={effectiveSnapshot?.ingestion_preview ?? null}
+              runState={effectiveSnapshot?.run_state ?? null}
+              moduleIssue={moduleIssue?.scope === "upload" ? moduleIssue : null}
+              isBusy={
+                busyState === "bootstrapping" ||
+                busyState === "uploading" ||
+                busyState === "updating_analysis_context"
+              }
+              uploadName={uploadName(effectiveSnapshot)}
+              isActive={step === "upload"}
+              preferredDomain={effectiveSnapshot?.session.preferred_domain ?? "auto"}
+              selectedSheet={effectiveSnapshot?.session.selected_sheet ?? effectiveSnapshot?.profile?.ingestion_audit?.selected_sheet ?? null}
+              supportingSheets={effectiveSnapshot?.session.supporting_sheets ?? []}
+              demoDatasets={demoDatasets}
+              isLoadingDemo={busyState === "loading_demo"}
+              onFileSelected={handleUpload}
+              onLoadDemo={handleLoadDemo}
+              onUpdateAnalysisContext={handleUpdateAnalysisContext}
+              onRetryProfile={handleRetryProfile}
+              onContinue={() => focusStepManually("repair")}
+            />
+          ) : null}
+          {focusedStep === "repair" ? (
+            <RepairStep
+              key={`${effectiveSnapshot?.repair_plan?.generated_at ?? "repair-plan"}:${effectiveSnapshot?.cleaned_dataset?.version_id ?? "no-working-layer"}:${effectiveSnapshot?.repair_execution_receipt?.generated_at ?? "no-receipt"}`}
+              repairPlan={effectiveSnapshot?.repair_plan ?? null}
+              cleanedDataset={effectiveSnapshot?.cleaned_dataset ?? null}
+              repairExecutionReceipt={effectiveSnapshot?.repair_execution_receipt ?? null}
+              workingLayerSummary={effectiveSnapshot?.working_layer_summary ?? null}
+              workingLayerPreview={workingLayerPreview ?? effectiveSnapshot?.working_layer_preview ?? null}
+              residualRiskSummary={effectiveSnapshot?.residual_risk_summary ?? null}
+              modelingReadiness={effectiveSnapshot?.modeling_readiness ?? null}
+              moduleIssue={moduleIssue?.scope === "repair" ? moduleIssue : null}
+              repairDecisions={repairDecisions}
+              isBusy={
+                busyState === "approving_repairs" ||
+                busyState === "loading_working_layer_preview" ||
+                busyState === "downloading_working_layer"
+              }
+              isActive={step === "repair" || holdRepairFocus}
+              onSetRepairDecision={setRepairDecision}
+              onApprove={handleApproveRepairs}
+              onLoadWorkingLayerPreview={handleLoadWorkingLayerPreview}
+              onDownloadWorkingLayer={handleDownloadWorkingLayer}
+              onRetryRepairPlan={handleRetryRepairPlan}
+              onContinue={handleContinueToContract}
+            />
+          ) : null}
+          {focusedStep === "contract" ? (
+            <IntentStep
+              semanticModel={effectiveSnapshot?.semantic_model ?? null}
+              reportIntent={effectiveSnapshot?.report_intent ?? null}
+              reportStoryboard={effectiveSnapshot?.report_storyboard ?? null}
+              reportContract={effectiveReportContract}
+              moduleIssue={moduleIssue?.scope === "contract" ? moduleIssue : null}
+              prompt={intentPrompt}
+              isQuestionStale={isQuestionStale}
+              isBuildingSemanticModel={busyState === "building_semantic_model"}
+              isBuildingReportContract={busyState === "building_report_contract"}
+              isConfirmingReportContract={busyState === "confirming_report_contract"}
+              reportContractPollMessage={reportContractPollMessage}
+              isActive={step === "contract"}
+              onPromptChange={setIntentPrompt}
+              onRegenerateDraft={handleBuildReportContract}
+              onRegenerateSuggestions={handleGenerateReportSuggestions}
+              onConfirmContract={handleConfirmReportContract}
+              onContinue={() => focusStepManually("report")}
+            />
+          ) : null}
+            {focusedStep === "report" ? (
+              <ReportStep
+                snapshot={effectiveSnapshot}
+                isBusy={
+                  busyState === "generating_report" ||
+                  busyState === "adjusting_report" ||
+                  busyState === "refining_report" ||
+                  busyState === "rerunning_report_qc" ||
+                  busyState === "exporting_html" ||
+                  busyState === "exporting_pdf" ||
+                  busyState === "running_evaluation"
+                }
+                busyState={busyState}
+                isActive={step === "report"}
+                moduleIssue={moduleIssue?.scope === "report" ? moduleIssue : null}
+                reportGenerationMessage={reportGenerationPollMessage}
+                reportGenerationMonitor={reportGenerationMonitor}
+                onGenerateReport={handleGenerateReport}
+                onRefineReport={handleRefineReport}
+                onUpdateStoryboard={handleUpdateReportStoryboard}
+                onExportHtml={handleExportHtml}
+                onExportPdf={handleExportPdf}
+                onRunEvaluation={handleRunEvaluation}
+                onRerunReportQc={handleRerunReportQc}
+              />
+            ) : null}
+        </div>
+      </div>
+    </main>
+  );
+}
+
+function BadgeForStage({ currentStage }: { currentStage: string }) {
+  return (
+    <span className="rounded-full border border-line bg-white/75 px-4 py-2 text-sm font-semibold text-stone-700">
+      Stage: {humanizeToken(currentStage)}
+    </span>
+  );
+}
+
+function SessionHeader({
+  datasetName,
+  currentStage,
+  moduleMeta,
+  title,
+  subtitle,
+  chips,
+}: {
+  datasetName: string;
+  currentStage: string;
+  moduleMeta: { label: string; eyebrow: string };
+  title: string;
+  subtitle: string;
+  chips: ShellChip[];
+}) {
+  return (
+    <section className="rounded-[28px] border border-line bg-white/80 px-5 py-5 shadow-[0_18px_40px_rgba(15,23,42,0.06)]">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+        <div className="space-y-2">
+          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-muted">
+            {moduleMeta.eyebrow} · {moduleMeta.label}
+          </p>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted">
+            <span className="rounded-full border border-line bg-surface px-3 py-1 font-medium text-foreground">
+              {datasetName}
+            </span>
+          </div>
+          <h1 className="text-[2rem] font-semibold tracking-[-0.03em] text-foreground lg:text-[2.35rem]">{title}</h1>
+          <p className="max-w-4xl text-sm leading-6 text-muted">{subtitle}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 lg:max-w-[460px] lg:justify-end">
+          <BadgeForStage currentStage={currentStage} />
+          {chips.map((chip) => (
+            <StatusChip key={chip.label} label={chip.label} tone={chip.tone} />
+          ))}
+          <Link
+            href="/reference"
+            className="rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 transition hover:border-stone-400"
+          >
+            Reference
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SlimModuleStepper({
+  currentStep,
+  resolvedStep,
+  canFocusStep,
+  onFocusStep,
+}: {
+  currentStep: WorkflowStep;
+  resolvedStep: WorkflowStep;
+  canFocusStep: (step: WorkflowStep) => boolean;
+  onFocusStep: (step: WorkflowStep) => void;
+}) {
+  return (
+    <section className="rounded-[24px] border border-line bg-white/75 p-3">
+      <div className="grid gap-2 md:grid-cols-4">
+        {MODULE_ORDER.map((moduleId, index) => {
+          const meta = MODULE_META[moduleId];
+          const unlocked = canFocusStep(moduleId);
+          const active = currentStep === moduleId;
+          const completed = MODULE_ORDER.indexOf(resolvedStep) > index;
+
+          return (
+            <button
+              key={moduleId}
+              type="button"
+              disabled={!unlocked}
+              onClick={() => onFocusStep(moduleId)}
+              className={`rounded-[18px] border px-4 py-3 text-left transition ${
+                active
+                  ? "border-accent bg-accent-soft/55 text-foreground shadow-[0_10px_24px_rgba(30,106,100,0.10)]"
+                  : completed
+                    ? "border-line-strong bg-white/85 text-foreground"
+                    : "border-line bg-white/70 text-foreground"
+              } ${!unlocked ? "cursor-not-allowed opacity-55" : "hover:border-line-strong"}`}
+            >
+              <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">{meta.eyebrow}</p>
+              <div className="mt-1 flex items-center justify-between gap-3">
+                <p className="text-sm font-semibold">
+                  {meta.eyebrow} {meta.label}
+                </p>
+                <span className="text-xs text-muted">{completed ? "Done" : active ? "Open" : unlocked ? "Ready" : "Locked"}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function StepTrustStrip({ label, summary, items }: { label: string; summary: string; items: string[] }) {
+  return (
+    <section className="rounded-[22px] border border-line bg-white/70 px-4 py-3">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="space-y-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">{label}</p>
+          <p className="text-sm leading-6 text-muted">{summary}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {items.map((item) => (
+            <span key={item} className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-stone-700">
+              {item}
+            </span>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function StatusChip({ label, tone = "neutral" }: { label: string; tone?: ShellTone }) {
+  const toneClass =
+    tone === "accent"
+      ? "border-accent/20 bg-accent-soft/55 text-accent"
+      : tone === "warning"
+        ? "border-warning/30 bg-warning-soft/45 text-stone-900"
+        : "border-line bg-white text-stone-700";
+  return <span className={`rounded-full border px-3 py-1.5 text-sm font-medium ${toneClass}`}>{label}</span>;
+}
+
+function shellHeaderTitle(step: WorkflowStep, snapshot: SessionSnapshot | null): string {
+  if (step === "upload") {
+    return snapshot?.profile ? "Review the dataset before repair" : "Start with the dataset";
+  }
+  if (step === "repair") {
+    return snapshot?.repair_execution_receipt ? "Inspect the working layer before modeling" : "Build the working layer";
+  }
+  if (step === "contract") {
+    return snapshot?.report_contract
+      ? snapshot.report_contract.status === "confirmed"
+        ? "Review the confirmed report contract"
+        : "Review the drafted report contract"
+      : snapshot?.semantic_model
+        ? "Draft the report contract"
+        : "Prepare the report contract";
+  }
+  return snapshot?.rendered_report ? "Review the report and its evidence" : "Generate the report safely";
+}
+
+function shellHeaderSubtitle(step: WorkflowStep, snapshot: SessionSnapshot | null): string {
+  if (step === "upload") {
+    return "Confirm the lens, sheet, grain, and repair readiness before any working-layer changes are proposed.";
+  }
+  if (step === "repair") {
+    return snapshot?.repair_execution_receipt
+      ? "Review grouped changes, inspect changed rows, and download the cleaned CSV Module 3 will inherit."
+      : "Resolve review-required repairs, then build the cleaned dataset that becomes the working layer.";
+  }
+  if (step === "contract") {
+    return snapshot?.report_contract
+      ? snapshot.report_contract.status === "confirmed"
+        ? "The confirmed contract now gates Module 4. Review the scope before the report planner runs."
+        : "The draft contract is ready for review and confirmation before Module 4 can run."
+      : "Turn the cleaned working layer into a validated report contract before planning begins.";
+  }
+  return "Generate, refine, export, and evaluate a renderer-owned report while keeping the deterministic boundary explicit.";
+}
+
+function buildShellHeaderChips(
+  step: WorkflowStep,
+  snapshot: SessionSnapshot | null,
+  reportContract: SessionSnapshot["report_contract"] | null,
+): ShellChip[] {
+  if (step === "upload") {
+    return [
+      {
+        label: `Lens: ${humanizeToken(snapshot?.session.preferred_domain ?? "auto")}`,
+      },
+      {
+        label: `Repair readiness: ${humanizeToken(snapshot?.profile?.readiness_decision?.status ?? "pending")}`,
+        tone: snapshot?.profile?.readiness_decision?.status === "ready" ? "accent" : "warning",
+      },
+    ];
+  }
+  if (step === "repair") {
+    return [
+      {
+        label: snapshot?.repair_execution_receipt ? "Working layer created" : "Build pending",
+        tone: snapshot?.repair_execution_receipt ? "accent" : "warning",
+      },
+      {
+        label: `${snapshot?.repair_execution_receipt?.deferred_action_ids?.length ?? 0} deferred`,
+        tone: (snapshot?.repair_execution_receipt?.deferred_action_ids?.length ?? 0) > 0 ? "warning" : "neutral",
+      },
+      {
+        label: `Readiness: ${humanizeToken(snapshot?.modeling_readiness?.status ?? "pending")}`,
+        tone: snapshot?.modeling_readiness?.status?.startsWith("ready") ? "accent" : "warning",
+      },
+    ];
+  }
+  if (step === "contract") {
+    const contractReady = reportContract?.status === "confirmed";
+    return [
+      {
+        label: snapshot?.working_layer_summary ? "Working layer ready" : "Working layer pending",
+        tone: snapshot?.working_layer_summary ? "accent" : "warning",
+      },
+      {
+        label: contractReady ? "Report contract confirmed" : reportContract ? "Report contract drafted" : "Report contract drafting",
+        tone: contractReady ? "accent" : reportContract ? "neutral" : "warning",
+      },
+      {
+        label: reportContract?.audience ? `Audience: ${humanizeToken(reportContract.audience)}` : "Audience pending",
+      },
+      {
+        label: reportContract?.analysis_type ? `Analysis: ${humanizeToken(reportContract.analysis_type)}` : "Analysis pending",
+      },
+    ];
+  }
+  return [
+    {
+      label:
+        snapshot?.rendered_report
+          ? "Report generated"
+          : reportContract?.status === "confirmed"
+            ? "Contract locked"
+            : "Report pending",
+      tone:
+        snapshot?.rendered_report
+          ? "accent"
+          : reportContract?.status === "confirmed"
+            ? "accent"
+            : "warning",
+    },
+    {
+      label: `${snapshot?.rendered_report?.export_artifacts?.length ?? 0} export artifact${
+        (snapshot?.rendered_report?.export_artifacts?.length ?? 0) === 1 ? "" : "s"
+      }`,
+    },
+  ];
+}
+
+function buildTrustStripSummary(
+  step: WorkflowStep,
+  snapshot: SessionSnapshot | null,
+  reportContract: SessionSnapshot["report_contract"] | null,
+): string {
+  if (step === "upload") {
+    return "The raw upload stays untouched. This step only confirms what the dataset is and whether Module 2 has enough evidence to proceed safely.";
+  }
+  if (step === "repair") {
+    return "Module 2 decides what changes are applied now, what is deferred, and whether the resulting working layer is safe enough to pass into Module 3.";
+  }
+  if (step === "contract") {
+    return reportContract
+      ? reportContract.status === "confirmed"
+        ? "The confirmed contract now defines the report outcome, audience, and scope that Module 4 will execute."
+        : "The draft contract is editable. Tighten the question, fields, and archetype before unlocking Module 4."
+      : "This step should define the report outcome clearly enough that Module 4 can generate it without re-inferring intent.";
+  }
+  return reportContract
+    ? reportContract.status === "confirmed"
+      ? "The report layer should remain renderer-owned, evidence-backed, and bounded by deterministic computation."
+      : "Report generation stays locked until the contract is confirmed."
+    : "Report generation stays locked until the report contract is confirmed.";
+}
+
+function buildTrustStripItems(
+  step: WorkflowStep,
+  snapshot: SessionSnapshot | null,
+  reportContract: SessionSnapshot["report_contract"] | null,
+): string[] {
+  if (step === "upload") {
+    return [
+      `Extract: ${humanizeToken(snapshot?.profile?.extract_family ?? "pending")}`,
+      `Row meaning: ${snapshot?.profile?.row_meaning ?? "pending"}`,
+      `Selected sheet: ${snapshot?.session.selected_sheet ?? snapshot?.profile?.ingestion_audit?.selected_sheet ?? "pending"}`,
+      `Support sheets: ${(snapshot?.session.supporting_sheets ?? []).length || 0}`,
+    ];
+  }
+  if (step === "repair") {
+    return [
+      `Protected fields: ${
+        snapshot?.working_layer_summary?.protected_fields?.length ??
+        snapshot?.profile?.protected_fields?.length ??
+        0
+      }`,
+      `Restricted fields: ${snapshot?.working_layer_summary?.restricted_fields?.length ?? 0}`,
+      `Changed sample rows: ${snapshot?.working_layer_preview?.changed_row_count ?? 0}`,
+      `Residual items: ${snapshot?.residual_risk_summary?.items?.length ?? 0}`,
+    ];
+  }
+  if (step === "contract") {
+    return [
+      `Working layer: ${snapshot?.working_layer_summary ? "ready" : "pending"}`,
+      `Report contract: ${reportContract ? humanizeToken(reportContract.status) : "pending"}`,
+      `Model-safe fields: ${snapshot?.working_layer_summary?.modeling_safe_fields?.length ?? 0}`,
+      `Readiness: ${humanizeToken(snapshot?.modeling_readiness?.status ?? "pending")}`,
+    ];
+  }
+  return [
+    `Deterministic boundary: ${snapshot?.methodology?.deterministic_boundary?.length ?? 0} note${
+      (snapshot?.methodology?.deterministic_boundary?.length ?? 0) === 1 ? "" : "s"
+    }`,
+    `Export state: ${snapshot?.rendered_report?.export_artifacts?.length ?? 0} artifact${
+      (snapshot?.rendered_report?.export_artifacts?.length ?? 0) === 1 ? "" : "s"
+    }`,
+    `Evaluation state: ${snapshot?.evaluation_results?.outcomes?.length ?? 0} outcome${
+      (snapshot?.evaluation_results?.outcomes?.length ?? 0) === 1 ? "" : "s"
+    }`,
+    `Report blocks: ${snapshot?.rendered_report?.blocks?.length ?? 0}`,
+  ];
+}
+
+function humanizeToken(value: string | null | undefined): string {
+  if (!value) {
+    return "pending";
+  }
+  return value
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (character) => character.toUpperCase());
+}

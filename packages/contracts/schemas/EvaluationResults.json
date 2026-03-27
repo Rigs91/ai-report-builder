@@ -1,0 +1,65 @@
+{
+  "$defs": {
+    "EvaluationOutcome": {
+      "additionalProperties": false,
+      "properties": {
+        "case_id": {
+          "title": "Case Id",
+          "type": "string"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "case_id",
+        "passed"
+      ],
+      "title": "EvaluationOutcome",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "EvaluationResults",
+      "title": "Title",
+      "type": "string"
+    },
+    "suite_name": {
+      "title": "Suite Name",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "outcomes": {
+      "items": {
+        "$ref": "#/$defs/EvaluationOutcome"
+      },
+      "title": "Outcomes",
+      "type": "array"
+    },
+    "summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Summary",
+      "type": "array"
+    }
+  },
+  "required": [
+    "suite_name"
+  ],
+  "title": "EvaluationResults",
+  "type": "object"
+}

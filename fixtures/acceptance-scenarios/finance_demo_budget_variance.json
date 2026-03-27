@@ -1,0 +1,31 @@
+{
+  "scenario_id": "finance_demo_budget_variance",
+  "title": "Finance demo - budget variance and forecast risk",
+  "packs": ["fixture", "live", "extended"],
+  "source": {
+    "mode": "demo",
+    "dataset_id": "finance_variance",
+    "dataset_label": "finance_variance"
+  },
+  "question": "Which cost centers have the largest budget variance and forecast risk?",
+  "expected": {
+    "outcome": "complete",
+    "export_html": true,
+    "export_pdf": true,
+    "expected_domain": null,
+    "expected_entity": "finance_variance",
+    "expected_lead_metric_ids": ["budget_variance"],
+    "allow_record_count_primary": false,
+    "allowed_primary_visual_kinds": [
+      "bar_chart",
+      "horizontal_bar",
+      "grouped_bar_chart",
+      "waterfall_chart",
+      "bullet_chart",
+      "kpi_variance",
+      "donut_chart"
+    ],
+    "requires_chart_capable_primary": true,
+    "expected_section_terms": ["budget", "variance", "forecast", "cost center"]
+  }
+}

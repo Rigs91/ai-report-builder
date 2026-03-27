@@ -1,0 +1,43 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "ProviderConfig",
+      "title": "Title",
+      "type": "string"
+    },
+    "provider_name": {
+      "title": "Provider Name",
+      "type": "string"
+    },
+    "enabled": {
+      "default": false,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "endpoint": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Endpoint"
+    },
+    "models": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Models",
+      "type": "array"
+    }
+  },
+  "required": [
+    "provider_name"
+  ],
+  "title": "ProviderConfig",
+  "type": "object"
+}

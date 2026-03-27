@@ -1,0 +1,18 @@
+{
+  "name": "ai-first-report-builder-mar-v1",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "bootstrap": "powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1",
+    "contracts:schemas": "\"backend\\.venv\\Scripts\\python.exe\" backend/scripts/export_contracts.py",
+    "contracts:types": "npm --prefix packages/contracts run generate:types",
+    "contracts:generate": "npm run contracts:schemas && npm run contracts:types",
+    "frontend:dev": "npm --prefix frontend run dev",
+    "frontend:lint": "npm --prefix frontend run lint",
+    "frontend:typecheck": "npm --prefix frontend run typecheck",
+    "frontend:build": "npm --prefix frontend run build",
+    "test:backend": "\"backend\\.venv\\Scripts\\python.exe\" -m pytest backend/tests -q",
+    "test:e2e": "npm --prefix frontend run test:e2e",
+    "verify": "powershell -ExecutionPolicy Bypass -File scripts/run-tests.ps1"
+  }
+}

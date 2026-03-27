@@ -1,0 +1,91 @@
+{
+  "$defs": {
+    "ProviderCapability": {
+      "additionalProperties": false,
+      "properties": {
+        "provider_name": {
+          "title": "Provider Name",
+          "type": "string"
+        },
+        "model_name": {
+          "title": "Model Name",
+          "type": "string"
+        },
+        "supported_tasks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supported Tasks",
+          "type": "array"
+        },
+        "passes_admission": {
+          "default": false,
+          "title": "Passes Admission",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider_name",
+        "model_name"
+      ],
+      "title": "ProviderCapability",
+      "type": "object"
+    },
+    "TaskRoutingRule": {
+      "additionalProperties": false,
+      "properties": {
+        "task_name": {
+          "title": "Task Name",
+          "type": "string"
+        },
+        "provider_order": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Provider Order",
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "task_name"
+      ],
+      "title": "TaskRoutingRule",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "ModelCapabilityManifest",
+      "title": "Title",
+      "type": "string"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    },
+    "providers": {
+      "items": {
+        "$ref": "#/$defs/ProviderCapability"
+      },
+      "title": "Providers",
+      "type": "array"
+    },
+    "routing_rules": {
+      "items": {
+        "$ref": "#/$defs/TaskRoutingRule"
+      },
+      "title": "Routing Rules",
+      "type": "array"
+    }
+  },
+  "title": "ModelCapabilityManifest",
+  "type": "object"
+}

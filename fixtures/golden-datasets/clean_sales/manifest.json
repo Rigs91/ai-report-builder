@@ -1,0 +1,76 @@
+{
+  "dataset_id": "clean_sales",
+  "title": "Clean sales baseline",
+  "description": "Positive-control dataset with clear daily sales rows and minimal repair needs.",
+  "primary_file": "data.csv",
+  "expected_profile": {
+    "row_count": 8,
+    "column_count": 7,
+    "grain_hint": "one sales row per order date and product grouping",
+    "candidate_time_fields": [
+      "order_date"
+    ],
+    "candidate_measure_fields": [
+      "units",
+      "revenue",
+      "target_revenue"
+    ],
+    "candidate_dimension_fields": [
+      "region",
+      "account_manager",
+      "product"
+    ],
+    "quality_score": {
+      "min": 0.96,
+      "max": 1.0
+    },
+    "domain_hypotheses": [
+      "sales",
+      "commercial performance"
+    ]
+  },
+  "expected_repairs": {
+    "required_action_kinds": [],
+    "recommended_action_kinds": [],
+    "low_confidence_review_expected": false,
+    "max_actions": 1,
+    "notes": [
+      "This dataset should behave like a clean baseline."
+    ]
+  },
+  "expected_semantic": {
+    "entity_name": "sales_performance",
+    "time_grain_hint": "daily",
+    "required_dimensions": [
+      "region",
+      "account_manager",
+      "product"
+    ],
+    "required_measures": [
+      "units",
+      "revenue",
+      "target_revenue"
+    ],
+    "kpi_candidates": [
+      "Revenue",
+      "Units Sold",
+      "Revenue vs Target"
+    ]
+  },
+  "acceptable_report_archetypes": [
+    "Executive Summary",
+    "KPI Performance Report",
+    "Trend Analysis",
+    "Comparison Report"
+  ],
+  "narrative_bounds": {
+    "allow": [
+      "describe revenue and unit performance by region or product",
+      "compare actual revenue to target revenue"
+    ],
+    "forbid": [
+      "invent causal explanations for sales shifts",
+      "claim customer sentiment or churn drivers not present in the data"
+    ]
+  }
+}

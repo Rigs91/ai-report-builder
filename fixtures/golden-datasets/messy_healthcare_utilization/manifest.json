@@ -1,0 +1,85 @@
+{
+  "dataset_id": "messy_healthcare_utilization",
+  "title": "Messy healthcare utilization",
+  "description": "Healthcare utilization rows with mixed month formats, casing drift, missing paid amounts, and high-cost outliers.",
+  "primary_file": "data.csv",
+  "expected_profile": {
+    "row_count": 8,
+    "column_count": 10,
+    "grain_hint": "one row per member service month and category event",
+    "candidate_time_fields": [
+      "service_month"
+    ],
+    "candidate_measure_fields": [
+      "visits",
+      "allowed_amount",
+      "paid_amount"
+    ],
+    "candidate_dimension_fields": [
+      "plan_name",
+      "service_category",
+      "facility_region",
+      "readmit_flag"
+    ],
+    "quality_score": {
+      "min": 0.6,
+      "max": 0.84
+    },
+    "domain_hypotheses": [
+      "healthcare utilization",
+      "claims analytics"
+    ]
+  },
+  "expected_repairs": {
+    "required_action_kinds": [
+      "normalize_category_case",
+      "parse_date_period",
+      "missing_value_strategy"
+    ],
+    "recommended_action_kinds": [
+      "readmit_flag_standardization",
+      "outlier_annotation"
+    ],
+    "low_confidence_review_expected": true,
+    "max_actions": 7,
+    "notes": [
+      "Missing paid amount should remain visible as a review item."
+    ]
+  },
+  "expected_semantic": {
+    "entity_name": "healthcare_utilization",
+    "time_grain_hint": "monthly",
+    "required_dimensions": [
+      "plan_name",
+      "service_category",
+      "facility_region",
+      "readmit_flag"
+    ],
+    "required_measures": [
+      "visits",
+      "allowed_amount",
+      "paid_amount"
+    ],
+    "kpi_candidates": [
+      "Allowed Amount",
+      "Paid Amount",
+      "Readmit Rate",
+      "Visits Per Member"
+    ]
+  },
+  "acceptable_report_archetypes": [
+    "KPI Performance Report",
+    "Trend Analysis",
+    "Diagnostic / Outlier Report"
+  ],
+  "narrative_bounds": {
+    "allow": [
+      "highlight high-cost service categories and readmit distribution",
+      "compare utilization by plan and month"
+    ],
+    "forbid": [
+      "claim clinical causality or treatment effectiveness",
+      "infer diagnosis or patient outcome not present in the data"
+    ]
+  }
+}

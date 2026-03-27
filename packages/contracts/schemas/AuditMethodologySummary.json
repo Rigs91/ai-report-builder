@@ -1,0 +1,407 @@
+{
+  "$defs": {
+    "ModuleAiUsageSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "module_key": {
+          "enum": [
+            "module2",
+            "module3",
+            "module4"
+          ],
+          "title": "Module Key",
+          "type": "string"
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "request_count": {
+          "default": 0,
+          "title": "Request Count",
+          "type": "integer"
+        },
+        "input_tokens": {
+          "default": 0,
+          "title": "Input Tokens",
+          "type": "integer"
+        },
+        "output_tokens": {
+          "default": 0,
+          "title": "Output Tokens",
+          "type": "integer"
+        },
+        "total_tokens": {
+          "default": 0,
+          "title": "Total Tokens",
+          "type": "integer"
+        },
+        "estimated_cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Cost Usd"
+        },
+        "usage_available": {
+          "default": false,
+          "title": "Usage Available",
+          "type": "boolean"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "module_key"
+      ],
+      "title": "ModuleAiUsageSummary",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "AuditMethodologySummary",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "raw_dataset_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Raw Dataset Path"
+    },
+    "cleaned_dataset_path": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Cleaned Dataset Path"
+    },
+    "lineage_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Lineage Summary",
+      "type": "array"
+    },
+    "profile_highlights": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Profile Highlights",
+      "type": "array"
+    },
+    "resolved_domain": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved Domain"
+    },
+    "resolved_entity": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved Entity"
+    },
+    "domain_resolution_summary": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Domain Resolution Summary"
+    },
+    "domain_resolution_reasons": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Domain Resolution Reasons",
+      "type": "array"
+    },
+    "repair_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Repair Summary",
+      "type": "array"
+    },
+    "excluded_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Excluded Fields",
+      "type": "array"
+    },
+    "semantic_confidence_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Semantic Confidence Notes",
+      "type": "array"
+    },
+    "intent_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Intent Summary",
+      "type": "array"
+    },
+    "report_contract_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Report Contract Summary",
+      "type": "array"
+    },
+    "report_storyboard_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Report Storyboard Summary",
+      "type": "array"
+    },
+    "report_plan_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Report Plan Summary",
+      "type": "array"
+    },
+    "refinement_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Refinement Summary",
+      "type": "array"
+    },
+    "refinement_history": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Refinement History",
+      "type": "array"
+    },
+    "export_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Export Summary",
+      "type": "array"
+    },
+    "evaluation_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Evaluation Summary",
+      "type": "array"
+    },
+    "metric_definitions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Metric Definitions",
+      "type": "array"
+    },
+    "formula_drilldown": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Formula Drilldown",
+      "type": "array"
+    },
+    "render_highlights": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Render Highlights",
+      "type": "array"
+    },
+    "deterministic_boundary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Deterministic Boundary",
+      "type": "array"
+    },
+    "caveats": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Caveats",
+      "type": "array"
+    },
+    "report_qc_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Report Qc Summary",
+      "type": "array"
+    },
+    "qc_auto_fix_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Qc Auto Fix Summary",
+      "type": "array"
+    },
+    "launcher_selection": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Launcher Selection"
+    },
+    "selection_source": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Selection Source"
+    },
+    "desired_module_provider_map": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Desired Module Provider Map",
+      "type": "object"
+    },
+    "desired_module_model_map": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Desired Module Model Map",
+      "type": "object"
+    },
+    "module_provider_map": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Module Provider Map",
+      "type": "object"
+    },
+    "module_model_map": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Module Model Map",
+      "type": "object"
+    },
+    "module_fallback_reason_map": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Module Fallback Reason Map",
+      "type": "object"
+    },
+    "module_retry_hint_map": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Module Retry Hint Map",
+      "type": "object"
+    },
+    "actual_usage_by_module": {
+      "items": {
+        "$ref": "#/$defs/ModuleAiUsageSummary"
+      },
+      "title": "Actual Usage By Module",
+      "type": "array"
+    },
+    "actual_estimated_cost": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actual Estimated Cost"
+    },
+    "cost_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Cost Notes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "AuditMethodologySummary",
+  "type": "object"
+}

@@ -1,0 +1,478 @@
+{
+  "$defs": {
+    "ReportBriefSection": {
+      "additionalProperties": false,
+      "properties": {
+        "section_id": {
+          "title": "Section Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "section_type": {
+          "default": "analysis",
+          "title": "Section Type",
+          "type": "string"
+        },
+        "question_answered": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Answered"
+        },
+        "why_this_section_exists": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Why This Section Exists"
+        },
+        "audience_fit": {
+          "default": "executive",
+          "enum": [
+            "executive",
+            "operational",
+            "analyst"
+          ],
+          "title": "Audience Fit",
+          "type": "string"
+        },
+        "relevance_score": {
+          "default": 0.0,
+          "title": "Relevance Score",
+          "type": "number"
+        },
+        "relevance_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Relevance Reason"
+        },
+        "visual_strategy": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Strategy"
+        },
+        "metric_focus": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Metric Focus",
+          "type": "array"
+        },
+        "narrative_goal": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Narrative Goal"
+        },
+        "what_the_data_says": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "What The Data Says"
+        },
+        "what_it_suggests": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "What It Suggests"
+        },
+        "why_it_matters_now": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Why It Matters Now"
+        },
+        "narrative_paragraphs": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Narrative Paragraphs",
+          "type": "array"
+        },
+        "insight_claims": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Insight Claims",
+          "type": "array"
+        },
+        "recommended_actions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Recommended Actions",
+          "type": "array"
+        },
+        "next_questions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Next Questions",
+          "type": "array"
+        },
+        "quality_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Quality Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "section_id",
+        "title"
+      ],
+      "title": "ReportBriefSection",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "ReportBrief",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "report_mode": {
+      "default": "executive",
+      "enum": [
+        "executive",
+        "operational",
+        "analyst"
+      ],
+      "title": "Report Mode",
+      "type": "string"
+    },
+    "executive_thesis": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Executive Thesis"
+    },
+    "audience_summary": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Audience Summary"
+    },
+    "executive_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Executive Summary",
+      "type": "array"
+    },
+    "implications": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Implications",
+      "type": "array"
+    },
+    "recommended_actions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Recommended Actions",
+      "type": "array"
+    },
+    "watchouts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Watchouts",
+      "type": "array"
+    },
+    "operational_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Operational Summary",
+      "type": "array"
+    },
+    "bottlenecks": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Bottlenecks",
+      "type": "array"
+    },
+    "key_changes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Key Changes",
+      "type": "array"
+    },
+    "intervention_guidance": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Intervention Guidance",
+      "type": "array"
+    },
+    "analyst_findings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Analyst Findings",
+      "type": "array"
+    },
+    "driver_hypotheses": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Driver Hypotheses",
+      "type": "array"
+    },
+    "next_questions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Next Questions",
+      "type": "array"
+    },
+    "sections": {
+      "items": {
+        "$ref": "#/$defs/ReportBriefSection"
+      },
+      "title": "Sections",
+      "type": "array"
+    },
+    "quality_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Quality Notes",
+      "type": "array"
+    },
+    "reviewer_pass_applied": {
+      "default": false,
+      "title": "Reviewer Pass Applied",
+      "type": "boolean"
+    },
+    "reviewer_focus": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reviewer Focus",
+      "type": "array"
+    },
+    "reviewer_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reviewer Summary",
+      "type": "array"
+    },
+    "preferred_strategy_provider": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Preferred Strategy Provider"
+    },
+    "preferred_strategy_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Preferred Strategy Model"
+    },
+    "strategy_provider": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Provider"
+    },
+    "strategy_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Model"
+    },
+    "strategy_fallback_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Fallback Reason"
+    },
+    "strategy_retry_hint": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Retry Hint"
+    },
+    "strategy_retry_attempts": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Retry Attempts"
+    },
+    "strategy_input_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Input Tokens"
+    },
+    "strategy_output_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Output Tokens"
+    },
+    "strategy_total_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Total Tokens"
+    },
+    "strategy_estimated_cost_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Estimated Cost Usd"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "ReportBrief",
+  "type": "object"
+}

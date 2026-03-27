@@ -1,0 +1,46 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "KPIRegistryCandidate",
+      "title": "Title",
+      "type": "string"
+    },
+    "name": {
+      "title": "Name",
+      "type": "string"
+    },
+    "description": {
+      "title": "Description",
+      "type": "string"
+    },
+    "formula_hint": {
+      "title": "Formula Hint",
+      "type": "string"
+    },
+    "source_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Source Fields",
+      "type": "array"
+    },
+    "confidence": {
+      "default": "medium",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "title": "Confidence",
+      "type": "string"
+    }
+  },
+  "required": [
+    "name",
+    "description",
+    "formula_hint"
+  ],
+  "title": "KPIRegistryCandidate",
+  "type": "object"
+}

@@ -1,0 +1,403 @@
+{
+  "$defs": {
+    "DerivedMetricDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "metric_id": {
+          "title": "Metric Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "formula_kind": {
+          "enum": [
+            "datetime_diff_minutes",
+            "datetime_diff_hours",
+            "numeric_difference",
+            "non_null_rate",
+            "categorical_share"
+          ],
+          "title": "Formula Kind",
+          "type": "string"
+        },
+        "formula_hint": {
+          "title": "Formula Hint",
+          "type": "string"
+        },
+        "source_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Fields",
+          "type": "array"
+        },
+        "source_field_map": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Source Field Map",
+          "type": "object"
+        },
+        "required_roles": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Roles",
+          "type": "array"
+        },
+        "supported_domains": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supported Domains",
+          "type": "array"
+        },
+        "question_aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Question Aliases",
+          "type": "array"
+        },
+        "match_values": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Match Values",
+          "type": "array"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "aggregation": {
+          "default": "average",
+          "title": "Aggregation",
+          "type": "string"
+        },
+        "time_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Time Field"
+        },
+        "ambiguity_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ambiguity Notes",
+          "type": "array"
+        },
+        "exclusion_rules": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclusion Rules",
+          "type": "array"
+        }
+      },
+      "required": [
+        "metric_id",
+        "title",
+        "description",
+        "formula_kind",
+        "formula_hint"
+      ],
+      "title": "DerivedMetricDefinition",
+      "type": "object"
+    },
+    "KPIRegistryCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "default": "KPIRegistryCandidate",
+          "title": "Title",
+          "type": "string"
+        },
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "formula_hint": {
+          "title": "Formula Hint",
+          "type": "string"
+        },
+        "source_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Fields",
+          "type": "array"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "description",
+        "formula_hint"
+      ],
+      "title": "KPIRegistryCandidate",
+      "type": "object"
+    },
+    "SemanticField": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "business_name": {
+          "title": "Business Name",
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "measure",
+            "dimension",
+            "time",
+            "identifier",
+            "text"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Aliases",
+          "type": "array"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "time_grain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Time Grain"
+        },
+        "is_kpi_candidate": {
+          "default": false,
+          "title": "Is Kpi Candidate",
+          "type": "boolean"
+        },
+        "aggregation_family": {
+          "default": "non_aggregatable",
+          "enum": [
+            "additive_measure",
+            "average_candidate",
+            "distribution_attribute",
+            "duration_metric",
+            "rate_metric",
+            "identifier_like",
+            "non_aggregatable"
+          ],
+          "title": "Aggregation Family",
+          "type": "string"
+        },
+        "allowed_aggregations": {
+          "items": {
+            "enum": [
+              "count",
+              "sum",
+              "average",
+              "median",
+              "share"
+            ],
+            "type": "string"
+          },
+          "title": "Allowed Aggregations",
+          "type": "array"
+        },
+        "preferred_aggregation": {
+          "anyOf": [
+            {
+              "enum": [
+                "count",
+                "sum",
+                "average",
+                "median",
+                "share"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preferred Aggregation"
+        },
+        "metric_eligibility": {
+          "default": "restricted",
+          "enum": [
+            "eligible",
+            "restricted",
+            "disallowed"
+          ],
+          "title": "Metric Eligibility",
+          "type": "string"
+        },
+        "distribution_only": {
+          "default": false,
+          "title": "Distribution Only",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "business_name",
+        "role",
+        "description"
+      ],
+      "title": "SemanticField",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "SemanticModel",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "dataset_name": {
+      "title": "Dataset Name",
+      "type": "string"
+    },
+    "entity_name": {
+      "title": "Entity Name",
+      "type": "string"
+    },
+    "grain": {
+      "title": "Grain",
+      "type": "string"
+    },
+    "dimensions": {
+      "items": {
+        "$ref": "#/$defs/SemanticField"
+      },
+      "title": "Dimensions",
+      "type": "array"
+    },
+    "measures": {
+      "items": {
+        "$ref": "#/$defs/SemanticField"
+      },
+      "title": "Measures",
+      "type": "array"
+    },
+    "time_fields": {
+      "items": {
+        "$ref": "#/$defs/SemanticField"
+      },
+      "title": "Time Fields",
+      "type": "array"
+    },
+    "kpi_candidates": {
+      "items": {
+        "$ref": "#/$defs/KPIRegistryCandidate"
+      },
+      "title": "Kpi Candidates",
+      "type": "array"
+    },
+    "derived_metrics": {
+      "items": {
+        "$ref": "#/$defs/DerivedMetricDefinition"
+      },
+      "title": "Derived Metrics",
+      "type": "array"
+    },
+    "assumptions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Assumptions",
+      "type": "array"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "dataset_name",
+    "entity_name",
+    "grain"
+  ],
+  "title": "SemanticModel",
+  "type": "object"
+}

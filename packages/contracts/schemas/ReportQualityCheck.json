@@ -1,0 +1,179 @@
+{
+  "$defs": {
+    "ReportQualityCheckItem": {
+      "additionalProperties": false,
+      "properties": {
+        "check_id": {
+          "title": "Check Id",
+          "type": "string"
+        },
+        "verdict": {
+          "default": "pass",
+          "enum": [
+            "pass",
+            "warn",
+            "fail"
+          ],
+          "title": "Verdict",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "section_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Id"
+        },
+        "fix_suggestion": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fix Suggestion"
+        },
+        "auto_fixable": {
+          "default": false,
+          "title": "Auto Fixable",
+          "type": "boolean"
+        },
+        "fix_scope": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fix Scope"
+        }
+      },
+      "required": [
+        "check_id",
+        "title",
+        "summary"
+      ],
+      "title": "ReportQualityCheckItem",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "ReportQualityCheck",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "verdict": {
+      "default": "warn",
+      "enum": [
+        "pass",
+        "warn",
+        "fail"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    },
+    "score": {
+      "default": 0.0,
+      "title": "Score",
+      "type": "number"
+    },
+    "checks": {
+      "items": {
+        "$ref": "#/$defs/ReportQualityCheckItem"
+      },
+      "title": "Checks",
+      "type": "array"
+    },
+    "auto_fixes_applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Auto Fixes Applied",
+      "type": "array"
+    },
+    "repair_scopes_applied": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Repair Scopes Applied",
+      "type": "array"
+    },
+    "reviewer_pass_applied": {
+      "default": false,
+      "title": "Reviewer Pass Applied",
+      "type": "boolean"
+    },
+    "reviewer_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Reviewer Summary",
+      "type": "array"
+    },
+    "open_issues": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Open Issues",
+      "type": "array"
+    },
+    "grounding_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Grounding Notes",
+      "type": "array"
+    },
+    "export_blocked": {
+      "default": false,
+      "title": "Export Blocked",
+      "type": "boolean"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "ReportQualityCheck",
+  "type": "object"
+}

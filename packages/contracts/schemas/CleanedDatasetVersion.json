@@ -1,0 +1,94 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "CleanedDatasetVersion",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "version_id": {
+      "title": "Version Id",
+      "type": "string"
+    },
+    "source_upload_name": {
+      "title": "Source Upload Name",
+      "type": "string"
+    },
+    "cleaned_path": {
+      "title": "Cleaned Path",
+      "type": "string"
+    },
+    "row_count": {
+      "title": "Row Count",
+      "type": "integer"
+    },
+    "column_count": {
+      "title": "Column Count",
+      "type": "integer"
+    },
+    "applied_actions": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Applied Actions",
+      "type": "array"
+    },
+    "excluded_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Excluded Fields",
+      "type": "array"
+    },
+    "protected_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Protected Fields",
+      "type": "array"
+    },
+    "safe_for_modeling_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Safe For Modeling Fields",
+      "type": "array"
+    },
+    "restricted_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Restricted Fields",
+      "type": "array"
+    },
+    "readiness": {
+      "default": "needs_review",
+      "enum": [
+        "ready",
+        "ready_with_caveats",
+        "needs_review",
+        "blocked"
+      ],
+      "title": "Readiness",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "version_id",
+    "source_upload_name",
+    "cleaned_path",
+    "row_count",
+    "column_count"
+  ],
+  "title": "CleanedDatasetVersion",
+  "type": "object"
+}

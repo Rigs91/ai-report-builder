@@ -1,0 +1,240 @@
+{
+  "$defs": {
+    "ValueMapping": {
+      "additionalProperties": false,
+      "properties": {
+        "from_value": {
+          "title": "From Value",
+          "type": "string"
+        },
+        "to_value": {
+          "title": "To Value",
+          "type": "string"
+        },
+        "count": {
+          "default": 0,
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from_value",
+        "to_value"
+      ],
+      "title": "ValueMapping",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "TransformationLogEntry",
+      "title": "Title",
+      "type": "string"
+    },
+    "timestamp": {
+      "title": "Timestamp",
+      "type": "string"
+    },
+    "action_id": {
+      "title": "Action Id",
+      "type": "string"
+    },
+    "kind": {
+      "title": "Kind",
+      "type": "string"
+    },
+    "category": {
+      "default": "field_normalization",
+      "title": "Category",
+      "type": "string"
+    },
+    "field_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Field Name"
+    },
+    "description": {
+      "title": "Description",
+      "type": "string"
+    },
+    "applied": {
+      "title": "Applied",
+      "type": "boolean"
+    },
+    "approved": {
+      "default": false,
+      "title": "Approved",
+      "type": "boolean"
+    },
+    "status": {
+      "default": "skipped",
+      "enum": [
+        "applied",
+        "deferred",
+        "skipped",
+        "no_op",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "before_sample": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Before Sample",
+      "type": "array"
+    },
+    "after_sample": {
+      "items": {
+        "type": "string"
+      },
+      "title": "After Sample",
+      "type": "array"
+    },
+    "mapping_summary": {
+      "items": {
+        "$ref": "#/$defs/ValueMapping"
+      },
+      "title": "Mapping Summary",
+      "type": "array"
+    },
+    "rows_changed": {
+      "default": 0,
+      "title": "Rows Changed",
+      "type": "integer"
+    },
+    "rows_unchanged": {
+      "default": 0,
+      "title": "Rows Unchanged",
+      "type": "integer"
+    },
+    "parse_success_before": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parse Success Before"
+    },
+    "parse_success_after": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Parse Success After"
+    },
+    "residual_invalid_count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Residual Invalid Count"
+    },
+    "final_working_type": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Final Working Type"
+    },
+    "downstream_impact": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Downstream Impact"
+    },
+    "requires_review": {
+      "default": true,
+      "title": "Requires Review",
+      "type": "boolean"
+    },
+    "operator_decision": {
+      "default": "apply",
+      "enum": [
+        "apply",
+        "defer",
+        "safe",
+        "restricted",
+        "excluded"
+      ],
+      "title": "Operator Decision",
+      "type": "string"
+    },
+    "resolution_label": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolution Label"
+    },
+    "modeling_status": {
+      "anyOf": [
+        {
+          "enum": [
+            "safe",
+            "restricted",
+            "excluded"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Modeling Status"
+    },
+    "approved_by": {
+      "default": "user",
+      "title": "Approved By",
+      "type": "string"
+    }
+  },
+  "required": [
+    "action_id",
+    "kind",
+    "description",
+    "applied"
+  ],
+  "title": "TransformationLogEntry",
+  "type": "object"
+}

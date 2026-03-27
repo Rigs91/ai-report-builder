@@ -1,0 +1,9 @@
+order_date,region,account_manager,product,units,revenue,target_revenue
+2026-01-03,West,Amaya Chen,Starter,18,5400,5000
+2026-01-05,West,Amaya Chen,Growth,12,7200,6800
+2026-01-08,Central,Luis Patel,Starter,22,6600,6200
+2026-01-12,East,Rina Howard,Growth,10,6100,6000
+2026-01-16,South,Niko Reed,Enterprise,4,9800,9600
+2026-01-20,East,Rina Howard,Starter,20,5800,5600
+2026-01-24,Central,Luis Patel,Enterprise,3,9000,8800
+2026-01-28,South,Niko Reed,Growth,9,5600,5300

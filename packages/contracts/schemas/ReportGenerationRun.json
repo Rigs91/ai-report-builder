@@ -1,0 +1,303 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "ReportGenerationRun",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "status": {
+      "default": "idle",
+      "enum": [
+        "idle",
+        "running",
+        "blocked",
+        "complete"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "current_stage": {
+      "anyOf": [
+        {
+          "enum": [
+            "interpreting_storyboard",
+            "drafting_report_brief",
+            "compiling_plan",
+            "computing_metrics",
+            "rendering_report",
+            "running_qc",
+            "repairing_plan",
+            "auto_revising",
+            "complete",
+            "blocked"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Current Stage"
+    },
+    "detail": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Detail",
+      "type": "array"
+    },
+    "started_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Started At"
+    },
+    "completed_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Completed At"
+    },
+    "auto_revised": {
+      "default": false,
+      "title": "Auto Revised",
+      "type": "boolean"
+    },
+    "issues": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Issues",
+      "type": "array"
+    },
+    "preferred_provider": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Preferred Provider"
+    },
+    "preferred_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Preferred Model"
+    },
+    "effective_provider": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Effective Provider"
+    },
+    "effective_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Effective Model"
+    },
+    "fallback_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Fallback Reason"
+    },
+    "retry_hint": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Retry Hint"
+    },
+    "retry_attempts": {
+      "default": 0,
+      "title": "Retry Attempts",
+      "type": "integer"
+    },
+    "runtime_event": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Runtime Event"
+    },
+    "last_progress_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Progress At"
+    },
+    "last_stage_change_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Stage Change At"
+    },
+    "last_runtime_event_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Runtime Event At"
+    },
+    "active_operation": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Active Operation"
+    },
+    "attempt_number": {
+      "default": 0,
+      "title": "Attempt Number",
+      "type": "integer"
+    },
+    "attempt_started_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Attempt Started At"
+    },
+    "attempt_deadline_at": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Attempt Deadline At"
+    },
+    "generation_token": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Generation Token"
+    },
+    "recovery_count": {
+      "default": 0,
+      "title": "Recovery Count",
+      "type": "integer"
+    },
+    "stale_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Stale Reason"
+    },
+    "watchdog_status": {
+      "default": "healthy",
+      "enum": [
+        "healthy",
+        "lease_active",
+        "recovering",
+        "blocked"
+      ],
+      "title": "Watchdog Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "ReportGenerationRun",
+  "type": "object"
+}

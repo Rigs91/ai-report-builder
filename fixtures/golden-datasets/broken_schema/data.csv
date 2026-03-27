@@ -1,0 +1,8 @@
+record_id,date_value,amount,status_flag,region,mostly_empty,constant_flag
+X-001,2026-01-02,1200,ok,West,,A
+X-002,01/05/2026,tbd,OK,,,A
+X-003,2026/01/09,980.4,hold,East,,A
+X-004,13-01-2026,"1,400",hold ,East,,A
+X-005,2026-01-16,-,error,South,note,A
+X-006,unknown,1500,error,South,,A
+X-007,2026-01-21,950,OK,West,,A

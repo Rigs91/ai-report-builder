@@ -1,0 +1,26 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "title": "Title",
+      "type": "string"
+    },
+    "summary": {
+      "title": "Summary",
+      "type": "string"
+    },
+    "action_ids": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Action Ids",
+      "type": "array"
+    }
+  },
+  "required": [
+    "title",
+    "summary"
+  ],
+  "title": "RepairStrategyTheme",
+  "type": "object"
+}

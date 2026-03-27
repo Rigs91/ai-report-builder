@@ -1,0 +1,9 @@
+member_id,service_month,plan_name,service_category,visits,allowed_amount,paid_amount,facility_region,readmit_flag,utilization_note
+M-2001,2026-01,Gold Plus,ER,1,2400,1800,North,No,overnight observation
+M-2002,01/2026,gold plus,Primary Care,2,340,280,North,no,routine follow up
+M-2003,2026-02,Silver Value,Specialist,3,820,,South,No,pending claim adjustment
+M-2004,2026/02,Silver Value,ER,1,5100,4020,South,Yes,high acuity visit
+M-2005,2026-02,Bronze Saver,Urgent Care,2,420,330,West,No,after hours visit
+M-2006,03-2026,bronze saver,Primary Care,1,190,150,West,No,telehealth converted
+M-2007,2026-03,Gold Plus,Specialist,4,1320,1095,North,No,multi-visit episode
+M-2008,2026-03,Silver Value,ER,1,2750,2100,South,Yes,readmit within thirty days

@@ -1,0 +1,86 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "IntentBrief",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "raw_prompt": {
+      "title": "Raw Prompt",
+      "type": "string"
+    },
+    "audience": {
+      "default": "general",
+      "enum": [
+        "executive",
+        "operator",
+        "analyst",
+        "general"
+      ],
+      "title": "Audience",
+      "type": "string"
+    },
+    "tone": {
+      "default": "neutral",
+      "enum": [
+        "concise",
+        "neutral",
+        "advisory",
+        "detailed"
+      ],
+      "title": "Tone",
+      "type": "string"
+    },
+    "analysis_type": {
+      "default": "summary",
+      "enum": [
+        "summary",
+        "trend",
+        "comparison",
+        "diagnostic",
+        "monitoring"
+      ],
+      "title": "Analysis Type",
+      "type": "string"
+    },
+    "success_question": {
+      "title": "Success Question",
+      "type": "string"
+    },
+    "constraints": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Constraints",
+      "type": "array"
+    },
+    "follow_up_needed": {
+      "default": false,
+      "title": "Follow Up Needed",
+      "type": "boolean"
+    },
+    "recommended_archetypes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Recommended Archetypes",
+      "type": "array"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "raw_prompt",
+    "success_question"
+  ],
+  "title": "IntentBrief",
+  "type": "object"
+}

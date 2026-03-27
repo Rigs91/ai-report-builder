@@ -1,0 +1,108 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "RunState",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "module": {
+      "default": "upload",
+      "enum": [
+        "upload",
+        "repair"
+      ],
+      "title": "Module",
+      "type": "string"
+    },
+    "status": {
+      "default": "idle",
+      "enum": [
+        "idle",
+        "running",
+        "blocked",
+        "needs_retry",
+        "complete"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "module1_status": {
+      "default": "idle",
+      "enum": [
+        "idle",
+        "uploaded",
+        "profiled",
+        "blocked"
+      ],
+      "title": "Module1 Status",
+      "type": "string"
+    },
+    "repair_strategy_status": {
+      "default": "pending",
+      "enum": [
+        "pending",
+        "ready",
+        "needs_retry",
+        "blocked"
+      ],
+      "title": "Repair Strategy Status",
+      "type": "string"
+    },
+    "repair_execution_status": {
+      "default": "pending",
+      "enum": [
+        "pending",
+        "ready",
+        "needs_retry",
+        "blocked"
+      ],
+      "title": "Repair Execution Status",
+      "type": "string"
+    },
+    "last_error": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Last Error"
+    },
+    "retry_hint": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Retry Hint"
+    },
+    "detail": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Detail",
+      "type": "array"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "RunState",
+  "type": "object"
+}

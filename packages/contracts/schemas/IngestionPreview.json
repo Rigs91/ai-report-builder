@@ -1,0 +1,149 @@
+{
+  "$defs": {
+    "WorkbookSheetOption": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "row_count": {
+          "default": 0,
+          "title": "Row Count",
+          "type": "integer"
+        },
+        "column_count": {
+          "default": 0,
+          "title": "Column Count",
+          "type": "integer"
+        },
+        "role": {
+          "default": "other",
+          "enum": [
+            "data",
+            "supporting",
+            "metadata",
+            "other"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "score": {
+          "default": 0.0,
+          "title": "Score",
+          "type": "number"
+        },
+        "recommended": {
+          "default": false,
+          "title": "Recommended",
+          "type": "boolean"
+        },
+        "reasons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Reasons",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "WorkbookSheetOption",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "IngestionPreview",
+      "title": "Title",
+      "type": "string"
+    },
+    "file_type": {
+      "title": "File Type",
+      "type": "string"
+    },
+    "selected_sheet": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Selected Sheet"
+    },
+    "suggested_data_sheet": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Suggested Data Sheet"
+    },
+    "supporting_sheets": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Supporting Sheets",
+      "type": "array"
+    },
+    "selection_confidence": {
+      "default": "medium",
+      "enum": [
+        "low",
+        "medium",
+        "high"
+      ],
+      "title": "Selection Confidence",
+      "type": "string"
+    },
+    "available_sheets": {
+      "items": {
+        "$ref": "#/$defs/WorkbookSheetOption"
+      },
+      "title": "Available Sheets",
+      "type": "array"
+    },
+    "parse_warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Parse Warnings",
+      "type": "array"
+    },
+    "profileable": {
+      "default": true,
+      "title": "Profileable",
+      "type": "boolean"
+    },
+    "blocked": {
+      "default": false,
+      "title": "Blocked",
+      "type": "boolean"
+    },
+    "notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "file_type"
+  ],
+  "title": "IngestionPreview",
+  "type": "object"
+}

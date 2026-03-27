@@ -1,0 +1,551 @@
+{
+  "$defs": {
+    "MissingnessEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "null_ratio": {
+          "default": 0.0,
+          "title": "Null Ratio",
+          "type": "number"
+        },
+        "null_count": {
+          "default": 0,
+          "title": "Null Count",
+          "type": "integer"
+        },
+        "blank_count": {
+          "default": 0,
+          "title": "Blank Count",
+          "type": "integer"
+        },
+        "non_null_examples": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Non Null Examples",
+          "type": "array"
+        },
+        "downstream_risk": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Downstream Risk"
+        }
+      },
+      "title": "MissingnessEvidence",
+      "type": "object"
+    },
+    "RepairAction": {
+      "additionalProperties": false,
+      "properties": {
+        "action_id": {
+          "title": "Action Id",
+          "type": "string"
+        },
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "category": {
+          "default": "field_normalization",
+          "title": "Category",
+          "type": "string"
+        },
+        "target_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Field"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "requires_review": {
+          "default": true,
+          "title": "Requires Review",
+          "type": "boolean"
+        },
+        "recommended": {
+          "default": true,
+          "title": "Recommended",
+          "type": "boolean"
+        },
+        "family_context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Family Context"
+        },
+        "downstream_impact": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Downstream Impact"
+        },
+        "preview_before_examples": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Preview Before Examples",
+          "type": "array"
+        },
+        "preview_after_examples": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Preview After Examples",
+          "type": "array"
+        },
+        "preview_rows_affected": {
+          "default": 0,
+          "title": "Preview Rows Affected",
+          "type": "integer"
+        },
+        "preview_rows_unchanged": {
+          "default": 0,
+          "title": "Preview Rows Unchanged",
+          "type": "integer"
+        },
+        "preview_mapping_summary": {
+          "items": {
+            "$ref": "#/$defs/ValueMapping"
+          },
+          "title": "Preview Mapping Summary",
+          "type": "array"
+        },
+        "preview_parse_success_before": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview Parse Success Before"
+        },
+        "preview_parse_success_after": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preview Parse Success After"
+        },
+        "residual_invalid_estimate": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Residual Invalid Estimate"
+        },
+        "issue_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Issue Family"
+        },
+        "operator_summary": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Operator Summary"
+        },
+        "defer_consequence": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Defer Consequence"
+        },
+        "decision_mode": {
+          "default": "apply_defer",
+          "enum": [
+            "apply_defer",
+            "modeling_status"
+          ],
+          "title": "Decision Mode",
+          "type": "string"
+        },
+        "recommended_modeling_status": {
+          "anyOf": [
+            {
+              "enum": [
+                "safe",
+                "restricted",
+                "excluded"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recommended Modeling Status"
+        },
+        "allowed_modeling_statuses": {
+          "items": {
+            "enum": [
+              "safe",
+              "restricted",
+              "excluded"
+            ],
+            "type": "string"
+          },
+          "title": "Allowed Modeling Statuses",
+          "type": "array"
+        },
+        "missingness_evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MissingnessEvidence"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "params": {
+          "additionalProperties": true,
+          "title": "Params",
+          "type": "object"
+        }
+      },
+      "required": [
+        "action_id",
+        "kind",
+        "description",
+        "rationale"
+      ],
+      "title": "RepairAction",
+      "type": "object"
+    },
+    "RepairStrategyTheme": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "action_ids": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Action Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "summary"
+      ],
+      "title": "RepairStrategyTheme",
+      "type": "object"
+    },
+    "ValueMapping": {
+      "additionalProperties": false,
+      "properties": {
+        "from_value": {
+          "title": "From Value",
+          "type": "string"
+        },
+        "to_value": {
+          "title": "To Value",
+          "type": "string"
+        },
+        "count": {
+          "default": 0,
+          "title": "Count",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "from_value",
+        "to_value"
+      ],
+      "title": "ValueMapping",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "DataQualityRepairPlan",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "dataset_name": {
+      "title": "Dataset Name",
+      "type": "string"
+    },
+    "quality_score_before": {
+      "title": "Quality Score Before",
+      "type": "number"
+    },
+    "quality_score_after_estimate": {
+      "title": "Quality Score After Estimate",
+      "type": "number"
+    },
+    "strategy_status": {
+      "default": "pending",
+      "enum": [
+        "pending",
+        "ready",
+        "needs_retry",
+        "blocked"
+      ],
+      "title": "Strategy Status",
+      "type": "string"
+    },
+    "preferred_strategy_provider": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Preferred Strategy Provider"
+    },
+    "preferred_strategy_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Preferred Strategy Model"
+    },
+    "strategy_provider": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Provider"
+    },
+    "strategy_model": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Model"
+    },
+    "strategy_fallback_reason": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Fallback Reason"
+    },
+    "strategy_retry_hint": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Retry Hint"
+    },
+    "strategy_input_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Input Tokens"
+    },
+    "strategy_output_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Output Tokens"
+    },
+    "strategy_total_tokens": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Total Tokens"
+    },
+    "strategy_estimated_cost_usd": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Strategy Estimated Cost Usd"
+    },
+    "strategy_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Strategy Summary",
+      "type": "array"
+    },
+    "strategy_themes": {
+      "items": {
+        "$ref": "#/$defs/RepairStrategyTheme"
+      },
+      "title": "Strategy Themes",
+      "type": "array"
+    },
+    "summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Summary",
+      "type": "array"
+    },
+    "actions": {
+      "items": {
+        "$ref": "#/$defs/RepairAction"
+      },
+      "title": "Actions",
+      "type": "array"
+    },
+    "warnings": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Warnings",
+      "type": "array"
+    },
+    "low_confidence_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Low Confidence Notes",
+      "type": "array"
+    },
+    "generated_at": {
+      "title": "Generated At",
+      "type": "string"
+    }
+  },
+  "required": [
+    "session_id",
+    "dataset_name",
+    "quality_score_before",
+    "quality_score_after_estimate"
+  ],
+  "title": "DataQualityRepairPlan",
+  "type": "object"
+}

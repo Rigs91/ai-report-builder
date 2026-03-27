@@ -1,0 +1,99 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "stage": {
+      "title": "Stage",
+      "type": "string"
+    },
+    "created_at": {
+      "title": "Created At",
+      "type": "string"
+    },
+    "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+    },
+    "dataset_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Dataset Name"
+    },
+    "upload_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Upload Name"
+    },
+    "preferred_domain": {
+      "default": "auto",
+      "enum": [
+        "healthcare",
+        "auto",
+        "finance",
+        "supply_chain",
+        "commercial"
+      ],
+      "title": "Preferred Domain",
+      "type": "string"
+    },
+    "domain_locked_by_user": {
+      "default": false,
+      "title": "Domain Locked By User",
+      "type": "boolean"
+    },
+    "selected_sheet": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Selected Sheet"
+    },
+    "supporting_sheets": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Supporting Sheets",
+      "type": "array"
+    },
+    "raw_upload_available": {
+      "default": false,
+      "title": "Raw Upload Available",
+      "type": "boolean"
+    },
+    "cleaned_dataset_available": {
+      "default": false,
+      "title": "Cleaned Dataset Available",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "session_id",
+    "stage",
+    "created_at",
+    "updated_at"
+  ],
+  "title": "SessionState",
+  "type": "object"
+}

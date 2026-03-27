@@ -1,0 +1,941 @@
+{
+  "$defs": {
+    "ComputedMetric": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "title": "Name",
+          "type": "string"
+        },
+        "metric_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Metric Key"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Value"
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Unit"
+        },
+        "context": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context"
+        },
+        "metric_kind": {
+          "default": "raw",
+          "enum": [
+            "raw",
+            "derived"
+          ],
+          "title": "Metric Kind",
+          "type": "string"
+        },
+        "metric_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Metric Id"
+        },
+        "semantic_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Group"
+        },
+        "formula_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "datetime_diff_minutes",
+                "datetime_diff_hours",
+                "numeric_difference",
+                "non_null_rate",
+                "categorical_share"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Formula Kind"
+        },
+        "formula": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Formula"
+        },
+        "source_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Fields",
+          "type": "array"
+        },
+        "aggregation": {
+          "anyOf": [
+            {
+              "enum": [
+                "count",
+                "sum",
+                "average",
+                "median",
+                "share"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aggregation"
+        },
+        "grain_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grain Note"
+        },
+        "valid_row_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Valid Row Count"
+        },
+        "excluded_row_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Excluded Row Count"
+        },
+        "aggregation_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Aggregation Reason"
+        },
+        "semantic_validity": {
+          "default": "valid",
+          "enum": [
+            "valid",
+            "warn",
+            "invalid"
+          ],
+          "title": "Semantic Validity",
+          "type": "string"
+        },
+        "selection_confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Selection Confidence",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "title": "ComputedMetric",
+      "type": "object"
+    },
+    "ComputedSectionData": {
+      "additionalProperties": false,
+      "properties": {
+        "section_id": {
+          "title": "Section Id",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "section_type": {
+          "default": "analysis",
+          "title": "Section Type",
+          "type": "string"
+        },
+        "question_answered": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Answered"
+        },
+        "why_this_section_exists": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Why This Section Exists"
+        },
+        "audience_fit": {
+          "default": "executive",
+          "enum": [
+            "executive",
+            "operational",
+            "analyst"
+          ],
+          "title": "Audience Fit",
+          "type": "string"
+        },
+        "relevance_score": {
+          "default": 0.0,
+          "title": "Relevance Score",
+          "type": "number"
+        },
+        "question_match_score": {
+          "default": 0.0,
+          "title": "Question Match Score",
+          "type": "number"
+        },
+        "relevance_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Relevance Reason"
+        },
+        "semantic_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Group"
+        },
+        "metrics": {
+          "items": {
+            "$ref": "#/$defs/ComputedMetric"
+          },
+          "title": "Metrics",
+          "type": "array"
+        },
+        "visuals": {
+          "items": {
+            "$ref": "#/$defs/ComputedVisualData"
+          },
+          "title": "Visuals",
+          "type": "array"
+        },
+        "primary_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Value"
+        },
+        "primary_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Primary Unit"
+        },
+        "top_segment_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Top Segment Label"
+        },
+        "top_segment_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Top Segment Value"
+        },
+        "trend_direction": {
+          "default": "unknown",
+          "enum": [
+            "up",
+            "down",
+            "flat",
+            "mixed",
+            "unknown"
+          ],
+          "title": "Trend Direction",
+          "type": "string"
+        },
+        "notable_comparisons": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Notable Comparisons",
+          "type": "array"
+        },
+        "exclusions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Exclusions",
+          "type": "array"
+        },
+        "key_facts": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Facts",
+          "type": "array"
+        },
+        "narrative": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Narrative",
+          "type": "array"
+        },
+        "caveats": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Caveats",
+          "type": "array"
+        },
+        "evidence_rows": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Evidence Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "section_id",
+        "title"
+      ],
+      "title": "ComputedSectionData",
+      "type": "object"
+    },
+    "ComputedVisualData": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "kpi_card",
+            "multi_kpi_panel",
+            "kpi_trend",
+            "kpi_variance",
+            "bullet_chart",
+            "progress_bar",
+            "traffic_light",
+            "bar_chart",
+            "horizontal_bar",
+            "grouped_bar_chart",
+            "stacked_bar_chart",
+            "percent_stacked_bar",
+            "lollipop_chart",
+            "dot_plot",
+            "dumbbell_chart",
+            "line_chart",
+            "multi_line_chart",
+            "area_chart",
+            "stacked_area_chart",
+            "sparkline",
+            "rolling_average_chart",
+            "run_chart",
+            "calendar_heatmap",
+            "histogram",
+            "box_plot",
+            "percentile_chart",
+            "scatter_plot",
+            "bubble_chart",
+            "scatter_trend",
+            "correlation_heatmap",
+            "donut_chart",
+            "treemap",
+            "waterfall_chart",
+            "funnel_chart",
+            "ranked_table",
+            "matrix_table",
+            "heatmap_table",
+            "standard_table",
+            "table",
+            "hierarchical_table",
+            "kpi_row"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "section_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Section Id"
+        },
+        "question_answered": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Question Answered"
+        },
+        "visual_rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Rationale"
+        },
+        "context_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Context Note"
+        },
+        "grain_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grain Note"
+        },
+        "x_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "X Key"
+        },
+        "y_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Y Keys",
+          "type": "array"
+        },
+        "series_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Series Key"
+        },
+        "size_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size Key"
+        },
+        "color_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Color Key"
+        },
+        "target_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Key"
+        },
+        "lower_bound_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lower Bound Key"
+        },
+        "upper_bound_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upper Bound Key"
+        },
+        "stack_mode": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stack Mode"
+        },
+        "orientation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Orientation"
+        },
+        "time_grain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Time Grain"
+        },
+        "sort_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sort Key"
+        },
+        "top_n": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Top N"
+        },
+        "visual_selection_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Visual Selection Reason"
+        },
+        "validation_status": {
+          "default": "validated",
+          "enum": [
+            "validated",
+            "fallback",
+            "unsupported",
+            "failed"
+          ],
+          "title": "Validation Status",
+          "type": "string"
+        },
+        "validation_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Validation Notes",
+          "type": "array"
+        },
+        "visual_candidates": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Visual Candidates",
+          "type": "array"
+        },
+        "renderer_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Renderer Family"
+        },
+        "supports_chart": {
+          "default": false,
+          "title": "Supports Chart",
+          "type": "boolean"
+        },
+        "supports_table": {
+          "default": false,
+          "title": "Supports Table",
+          "type": "boolean"
+        },
+        "is_selected": {
+          "default": false,
+          "title": "Is Selected",
+          "type": "boolean"
+        },
+        "rows": {
+          "items": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "title": "Rows",
+          "type": "array"
+        }
+      },
+      "required": [
+        "title",
+        "kind"
+      ],
+      "title": "ComputedVisualData",
+      "type": "object"
+    },
+    "VisualChoiceCandidate": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "kpi_card",
+            "multi_kpi_panel",
+            "kpi_trend",
+            "kpi_variance",
+            "bullet_chart",
+            "progress_bar",
+            "traffic_light",
+            "bar_chart",
+            "horizontal_bar",
+            "grouped_bar_chart",
+            "stacked_bar_chart",
+            "percent_stacked_bar",
+            "lollipop_chart",
+            "dot_plot",
+            "dumbbell_chart",
+            "line_chart",
+            "multi_line_chart",
+            "area_chart",
+            "stacked_area_chart",
+            "sparkline",
+            "rolling_average_chart",
+            "run_chart",
+            "calendar_heatmap",
+            "histogram",
+            "box_plot",
+            "percentile_chart",
+            "scatter_plot",
+            "bubble_chart",
+            "scatter_trend",
+            "correlation_heatmap",
+            "donut_chart",
+            "treemap",
+            "waterfall_chart",
+            "funnel_chart",
+            "ranked_table",
+            "matrix_table",
+            "heatmap_table",
+            "standard_table",
+            "table",
+            "hierarchical_table",
+            "kpi_row"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "reason": {
+          "title": "Reason",
+          "type": "string"
+        },
+        "confidence": {
+          "default": "medium",
+          "enum": [
+            "low",
+            "medium",
+            "high"
+          ],
+          "title": "Confidence",
+          "type": "string"
+        },
+        "renderer_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Renderer Family"
+        },
+        "supports_chart": {
+          "default": false,
+          "title": "Supports Chart",
+          "type": "boolean"
+        },
+        "supports_table": {
+          "default": false,
+          "title": "Supports Table",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "reason"
+      ],
+      "title": "VisualChoiceCandidate",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "ComputedReportData",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "report_mode": {
+      "default": "executive",
+      "enum": [
+        "executive",
+        "operational",
+        "analyst"
+      ],
+      "title": "Report Mode",
+      "type": "string"
+    },
+    "metrics": {
+      "items": {
+        "$ref": "#/$defs/ComputedMetric"
+      },
+      "title": "Metrics",
+      "type": "array"
+    },
+    "visuals": {
+      "items": {
+        "$ref": "#/$defs/ComputedVisualData"
+      },
+      "title": "Visuals",
+      "type": "array"
+    },
+    "sections": {
+      "items": {
+        "$ref": "#/$defs/ComputedSectionData"
+      },
+      "title": "Sections",
+      "type": "array"
+    },
+    "narrative_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Narrative Summary",
+      "type": "array"
+    },
+    "formula_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Formula Notes",
+      "type": "array"
+    },
+    "caveats": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Caveats",
+      "type": "array"
+    }
+  },
+  "required": [
+    "session_id"
+  ],
+  "title": "ComputedReportData",
+  "type": "object"
+}

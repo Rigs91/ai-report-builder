@@ -1,0 +1,174 @@
+{
+  "$defs": {
+    "ExportArtifact": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "default": "ExportArtifact",
+          "title": "Title",
+          "type": "string"
+        },
+        "format": {
+          "enum": [
+            "html",
+            "pdf"
+          ],
+          "title": "Format",
+          "type": "string"
+        },
+        "file_path": {
+          "title": "File Path",
+          "type": "string"
+        },
+        "file_name": {
+          "title": "File Name",
+          "type": "string"
+        },
+        "mime_type": {
+          "title": "Mime Type",
+          "type": "string"
+        },
+        "size_bytes": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Size Bytes"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "format",
+        "file_path",
+        "file_name",
+        "mime_type"
+      ],
+      "title": "ExportArtifact",
+      "type": "object"
+    },
+    "RenderedBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "title": "Kind",
+          "type": "string"
+        },
+        "title": {
+          "title": "Title",
+          "type": "string"
+        },
+        "body": {
+          "additionalProperties": true,
+          "title": "Body",
+          "type": "object"
+        }
+      },
+      "required": [
+        "kind",
+        "title"
+      ],
+      "title": "RenderedBlock",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "title": {
+      "default": "RenderedReport",
+      "title": "Title",
+      "type": "string"
+    },
+    "session_id": {
+      "title": "Session Id",
+      "type": "string"
+    },
+    "report_mode": {
+      "default": "executive",
+      "enum": [
+        "executive",
+        "operational",
+        "analyst"
+      ],
+      "title": "Report Mode",
+      "type": "string"
+    },
+    "archetype": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Archetype"
+    },
+    "template_variant": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Template Variant"
+    },
+    "title_text": {
+      "title": "Title Text",
+      "type": "string"
+    },
+    "subtitle": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Subtitle"
+    },
+    "blocks": {
+      "items": {
+        "$ref": "#/$defs/RenderedBlock"
+      },
+      "title": "Blocks",
+      "type": "array"
+    },
+    "revision_count": {
+      "default": 0,
+      "title": "Revision Count",
+      "type": "integer"
+    },
+    "export_ready": {
+      "default": false,
+      "title": "Export Ready",
+      "type": "boolean"
+    },
+    "export_artifacts": {
+      "items": {
+        "$ref": "#/$defs/ExportArtifact"
+      },
+      "title": "Export Artifacts",
+      "type": "array"
+    }
+  },
+  "required": [
+    "session_id",
+    "title_text"
+  ],
+  "title": "RenderedReport",
+  "type": "object"
+}

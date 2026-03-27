@@ -1,0 +1,19 @@
+{
+  "name": "@ai-first-report-builder/contracts",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./generated/*": "./src/generated/*.ts"
+  },
+  "scripts": {
+    "generate:types": "node ./scripts/generate-types.mjs"
+  },
+  "devDependencies": {
+    "json-schema-to-typescript": "^15.0.4"
+  },
+  "dependencies": {
+    "ai-first-report-builder-mar-v1": "file:../.."
+  }
+}
