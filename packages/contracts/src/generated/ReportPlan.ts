@@ -46,6 +46,7 @@ export type SelectedVisual =
       | "lollipop_chart"
       | "dot_plot"
       | "dumbbell_chart"
+      | "butterfly_chart"
       | "line_chart"
       | "multi_line_chart"
       | "area_chart"
@@ -90,6 +91,7 @@ export type Kind =
   | "lollipop_chart"
   | "dot_plot"
   | "dumbbell_chart"
+  | "butterfly_chart"
   | "line_chart"
   | "multi_line_chart"
   | "area_chart"
@@ -118,10 +120,14 @@ export type Kind =
   | "kpi_row";
 export type Reason = string;
 export type Confidence = "low" | "medium" | "high";
+export type Tier = "curated" | "advanced";
+export type ValidationRationale = string | null;
 export type RendererFamily = string | null;
 export type SupportsChart = boolean;
 export type SupportsTable = boolean;
 export type VisualCandidates = VisualChoiceCandidate[];
+export type CuratedValidatedVisuals = VisualChoiceCandidate[];
+export type AdvancedValidatedVisuals = VisualChoiceCandidate[];
 export type VisualSelectionReason = string | null;
 export type Name = string;
 export type MetricKey = string | null;
@@ -159,6 +165,7 @@ export type Kind1 =
   | "lollipop_chart"
   | "dot_plot"
   | "dumbbell_chart"
+  | "butterfly_chart"
   | "line_chart"
   | "multi_line_chart"
   | "area_chart"
@@ -199,6 +206,8 @@ export type Values = string[];
 export type Filters = ReportFilterSelection[];
 export type VisualRationale = string | null;
 export type VisualCandidates1 = VisualChoiceCandidate[];
+export type CuratedValidatedVisuals1 = VisualChoiceCandidate[];
+export type AdvancedValidatedVisuals1 = VisualChoiceCandidate[];
 export type SelectedVisual1 =
   | (
       | "kpi_card"
@@ -216,6 +225,7 @@ export type SelectedVisual1 =
       | "lollipop_chart"
       | "dot_plot"
       | "dumbbell_chart"
+      | "butterfly_chart"
       | "line_chart"
       | "multi_line_chart"
       | "area_chart"
@@ -308,6 +318,8 @@ export interface SectionSpec {
   semantic_group?: SemanticGroup;
   selected_visual?: SelectedVisual;
   visual_candidates?: VisualCandidates;
+  curated_validated_visuals?: CuratedValidatedVisuals;
+  advanced_validated_visuals?: AdvancedValidatedVisuals;
   visual_selection_reason?: VisualSelectionReason;
   metrics?: Metrics;
   visuals?: Visuals;
@@ -317,6 +329,8 @@ export interface VisualChoiceCandidate {
   kind: Kind;
   reason: Reason;
   confidence?: Confidence;
+  tier?: Tier;
+  validation_rationale?: ValidationRationale;
   renderer_family?: RendererFamily;
   supports_chart?: SupportsChart;
   supports_table?: SupportsTable;
@@ -357,6 +371,8 @@ export interface VisualSpec {
   filters?: Filters;
   visual_rationale?: VisualRationale;
   visual_candidates?: VisualCandidates1;
+  curated_validated_visuals?: CuratedValidatedVisuals1;
+  advanced_validated_visuals?: AdvancedValidatedVisuals1;
   selected_visual?: SelectedVisual1;
   series_key?: SeriesKey;
   size_key?: SizeKey;

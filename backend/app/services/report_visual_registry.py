@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 
 from app.models.contracts import ConfidenceLevel, ReportVisualKind, VisualChoiceCandidate
 
@@ -10,6 +11,8 @@ VISUAL_KIND_ALIASES: dict[str, ReportVisualKind] = {
     "table": "standard_table",
     "hierarchical_table": "matrix_table",
     "kpi_row": "multi_kpi_panel",
+    "butterfly": "butterfly_chart",
+    "butterfly chart": "butterfly_chart",
 }
 
 EXECUTIVE_DASHBOARD_VISUALS: list[ReportVisualKind] = [
@@ -28,6 +31,7 @@ EXECUTIVE_DASHBOARD_VISUALS: list[ReportVisualKind] = [
     "lollipop_chart",
     "dot_plot",
     "dumbbell_chart",
+    "butterfly_chart",
     "line_chart",
     "multi_line_chart",
     "area_chart",
@@ -69,6 +73,7 @@ VISUAL_REGISTRY: dict[ReportVisualKind, dict[str, object]] = {
     "lollipop_chart": {"family": "comparison", "renderer": "echarts", "requires_grouping": True},
     "dot_plot": {"family": "comparison", "renderer": "echarts", "requires_grouping": True},
     "dumbbell_chart": {"family": "comparison", "renderer": "echarts", "requires_grouping": True, "requires_series": True},
+    "butterfly_chart": {"family": "comparison", "renderer": "echarts", "requires_grouping": True, "requires_series": True, "requires_paired_series": True},
     "line_chart": {"family": "trend", "renderer": "echarts", "requires_time": True},
     "multi_line_chart": {"family": "trend", "renderer": "echarts", "requires_time": True, "requires_series": True},
     "area_chart": {"family": "trend", "renderer": "echarts", "requires_time": True},
@@ -96,6 +101,19 @@ VISUAL_REGISTRY: dict[ReportVisualKind, dict[str, object]] = {
     "hierarchical_table": {"family": "table", "renderer": "table", "requires_matrix": True},
     "kpi_row": {"family": "kpi", "renderer": "kpi", "requires_metric": True},
 }
+
+CURATED_VISUAL_LIMIT = 4
+ADVANCED_VISUAL_LIMIT = 8
+
+
+@dataclass(frozen=True)
+class ResolvedVisualSelection:
+    selected_kind: ReportVisualKind
+    curated_candidates: list[VisualChoiceCandidate]
+    advanced_candidates: list[VisualChoiceCandidate]
+    reason: str
+    status: str
+    validation_notes: list[str]
 
 PATIENT_SEGMENT_FIELD_TOKENS: dict[str, int] = {
     "sex": 45,
@@ -168,12 +186,21 @@ def patient_segment_dimension_score(field_name: str | None, question: str | None
     return score
 
 
-def _candidate(kind: ReportVisualKind, reason: str, confidence: ConfidenceLevel = "medium") -> VisualChoiceCandidate:
+def _candidate(
+    kind: ReportVisualKind,
+    reason: str,
+    confidence: ConfidenceLevel = "medium",
+    *,
+    tier: str = "curated",
+    validation_rationale: str | None = None,
+) -> VisualChoiceCandidate:
     normalized = normalize_visual_kind(kind)
     return VisualChoiceCandidate(
         kind=normalized,
         reason=reason,
         confidence=confidence,
+        tier=tier,  # type: ignore[arg-type]
+        validation_rationale=validation_rationale or reason,
         renderer_family=renderer_family_for_kind(normalized),
         supports_chart=supports_chart(normalized),
         supports_table=supports_table(normalized),
@@ -222,6 +249,12 @@ def default_visual_candidates(
             [
                 _candidate("grouped_bar_chart", "Grouped bars compare two measures across the same segments.", "high"),
                 _candidate("dumbbell_chart", "Dumbbell charts emphasize gaps between paired measures for each segment.", "medium"),
+                _candidate(
+                    "butterfly_chart",
+                    "A butterfly chart is strong when exactly two comparable series should mirror against the same segments.",
+                    "medium",
+                    tier="advanced",
+                ),
                 _candidate("dot_plot", "Dot plots provide a cleaner comparison when exact position matters more than filled bars.", "medium"),
                 _candidate("ranked_table", "A ranked table is a safe fallback when the comparison is dense or auditability matters.", "medium"),
             ]
@@ -320,7 +353,7 @@ def default_visual_candidates(
         deduped = [
             _candidate("standard_table", "The section falls back to a standard table because no stronger chart fit was available.", "medium")
         ]
-    return deduped[:6]
+    return deduped[:12]
 
 
 def validate_visual_kind(
@@ -362,6 +395,8 @@ def validate_visual_kind(
         notes.append("This visual requires a grouping dimension.")
     if rules.get("requires_series") and not has_series:
         notes.append("This visual requires multiple series, a comparison metric, or a breakout dimension.")
+    if rules.get("requires_paired_series") and not (comparison_measure or breakout_dimension):
+        notes.append("This visual requires exactly two comparable series that can be mirrored against the same grouped categories.")
     if rules.get("requires_distribution") and not has_distribution:
         notes.append("This visual requires a numeric or derived metric distribution, not pure row count.")
     if rules.get("requires_relationship") and not has_relationship:
@@ -378,8 +413,101 @@ def validate_visual_kind(
         notes.append("Calendar heatmap requires a usable date field.")
     if normalized == "percent_stacked_bar" and not has_series:
         notes.append("Percent-stacked bars require multi-series composition.")
+    if (
+        normalized == "butterfly_chart"
+        and question_tokens
+        and not comparison_measure
+        and not breakout_dimension
+        and not (question_tokens & {"compare", "comparison", "versus", "vs", "difference", "gap"})
+    ):
+        notes.append("Butterfly charts are only recommended when the section is explicitly comparing two cohorts or measures.")
 
     return len(notes) == 0, normalized, notes
+
+
+def _visual_priority(
+    candidate: VisualChoiceCandidate,
+    *,
+    preferred_kind: str | None,
+    question: str | None,
+    metric_kind: str,
+    primary_measure: str | None,
+    comparison_measure: str | None,
+    grouping_dimension: str | None,
+    time_field: str | None,
+    breakout_dimension: str | None,
+) -> tuple[int, int, int, str]:
+    normalized = normalize_visual_kind(candidate.kind)
+    rules = VISUAL_REGISTRY.get(normalized, {})
+    family = str(rules.get("family") or "")
+    tokens = _question_tokens(question)
+    is_row_count = bool(primary_measure and primary_measure.lower() == ROW_COUNT_MEASURE)
+    has_distribution = metric_kind == "derived" or (primary_measure is not None and not is_row_count)
+    has_series = bool(comparison_measure and comparison_measure != primary_measure) or bool(breakout_dimension)
+    ranking_focus = bool(grouping_dimension and tokens & {"which", "largest", "highest", "lowest", "top", "bottom", "longest", "shortest"})
+    composition_focus = bool(tokens & {"mix", "share", "composition", "breakdown"})
+    distribution_focus = bool(tokens & {"distribution", "spread", "variability", "variance", "percentile"})
+    relationship_focus = bool(tokens & {"relationship", "driver", "drivers", "vs", "versus", "correlation"})
+    trend_focus = bool(time_field and tokens & {"trend", "trending", "over", "time", "monthly", "weekly", "daily"})
+    benchmark_focus = bool(tokens & {"target", "goal", "variance", "benchmark"})
+    process_focus = bool(tokens & {"status", "stage", "stages", "funnel", "journey", "flow"})
+    change_focus = bool(tokens & {"change", "delta", "variance"})
+    score = 0
+    if preferred_kind and normalized == normalize_visual_kind(preferred_kind):
+        score += 120
+    if supports_chart(normalized):
+        score += 12
+    if grouping_dimension and family == "comparison":
+        score += 24
+    if time_field and family == "trend":
+        score += 26
+    if has_distribution and family == "distribution":
+        score += 18
+    if relationship_focus and family == "relationship":
+        score += 26
+    if composition_focus and normalized in {"percent_stacked_bar", "stacked_bar_chart", "donut_chart", "treemap", "matrix_table", "heatmap_table"}:
+        score += 22
+    if ranking_focus and normalized in {"horizontal_bar", "lollipop_chart", "dot_plot", "dumbbell_chart", "butterfly_chart"}:
+        score += 20
+    if trend_focus and family == "trend":
+        score += 18
+    if distribution_focus and normalized in {"box_plot", "histogram", "percentile_chart"}:
+        score += 22
+    if benchmark_focus and normalized in {"bullet_chart", "kpi_variance", "progress_bar"}:
+        score += 16
+    if process_focus and normalized == "funnel_chart":
+        score += 18
+    if change_focus and normalized == "waterfall_chart":
+        score += 18
+    if normalized == "butterfly_chart" and has_series:
+        score += 12
+    if normalized in {"bar_chart", "horizontal_bar"}:
+        score += 6
+    if normalized in {"ranked_table", "standard_table"}:
+        score -= 8
+    if family == "table":
+        score -= 4
+    if getattr(candidate, "confidence", "medium") == "high":
+        score += 6
+    elif getattr(candidate, "confidence", "medium") == "low":
+        score -= 2
+    tier_score = 0 if getattr(candidate, "tier", "curated") == "curated" else 1
+    chart_score = 0 if getattr(candidate, "supports_chart", False) else 1
+    return (-score, tier_score, chart_score, normalized)
+
+
+def _retier_candidate(candidate: VisualChoiceCandidate, *, tier: str) -> VisualChoiceCandidate:
+    normalized = normalize_visual_kind(candidate.kind)
+    return candidate.model_copy(
+        update={
+            "kind": normalized,
+            "tier": tier,
+            "validation_rationale": candidate.validation_rationale or candidate.reason,
+            "renderer_family": getattr(candidate, "renderer_family", None) or renderer_family_for_kind(normalized),
+            "supports_chart": bool(getattr(candidate, "supports_chart", False) or supports_chart(normalized)),
+            "supports_table": bool(getattr(candidate, "supports_table", False) or supports_table(normalized)),
+        }
+    )
 
 
 def resolve_visual_selection(
@@ -394,7 +522,7 @@ def resolve_visual_selection(
     time_field: str | None,
     breakout_dimension: str | None,
     top_n: int | None,
-) -> tuple[ReportVisualKind, list[VisualChoiceCandidate], str, str, list[str]]:
+) -> ResolvedVisualSelection:
     deterministic_candidates = default_visual_candidates(
         question=question,
         metric_kind=metric_kind,
@@ -407,7 +535,13 @@ def resolve_visual_selection(
     )
     ordered: list[VisualChoiceCandidate] = []
     if preferred_kind:
-        ordered.append(_candidate(normalize_visual_kind(preferred_kind), "Preferred visual from the prior storyboard selection.", "medium"))
+        ordered.append(
+            _candidate(
+                normalize_visual_kind(preferred_kind),
+                "Preferred visual from the prior storyboard selection.",
+                "medium",
+            )
+        )
     ordered.extend(list(proposed_candidates or []))
     ordered.extend(deterministic_candidates)
 
@@ -423,6 +557,7 @@ def resolve_visual_selection(
             candidate.model_copy(
                 update={
                     "kind": normalized_kind,
+                    "validation_rationale": getattr(candidate, "validation_rationale", None) or candidate.reason,
                     "renderer_family": renderer_family_for_kind(normalized_kind),
                     "supports_chart": supports_chart(normalized_kind),
                     "supports_table": supports_table(normalized_kind),
@@ -430,6 +565,12 @@ def resolve_visual_selection(
             )
         )
 
+    validated_candidates: list[VisualChoiceCandidate] = []
+    validated_kind_set: set[str] = set()
+    selected_kind: ReportVisualKind | None = None
+    selected_reason = ""
+    status = "validated"
+    preferred_normalized = normalize_visual_kind(preferred_kind)
     for normalized_candidate in normalized_candidates:
         valid, resolved_kind, notes = validate_visual_kind(
             normalized_candidate.kind,
@@ -442,29 +583,87 @@ def resolve_visual_selection(
             breakout_dimension=breakout_dimension,
         )
         if valid:
-            status = "validated" if resolved_kind == normalize_visual_kind(preferred_kind) else "fallback"
-            reason = normalized_candidate.reason
-            if status == "fallback" and preferred_kind and resolved_kind != normalize_visual_kind(preferred_kind):
-                validation_notes.append(f"Preferred visual '{normalize_visual_kind(preferred_kind)}' was replaced by '{resolved_kind}'.")
-            validated_candidates = [
-                item
-                for item in normalized_candidates
-                if validate_visual_kind(
-                    item.kind,
-                    question=question,
-                    metric_kind=metric_kind,
-                    primary_measure=primary_measure,
-                    comparison_measure=comparison_measure,
-                    grouping_dimension=grouping_dimension,
-                    time_field=time_field,
-                    breakout_dimension=breakout_dimension,
-                )[0]
-            ]
-            shortlisted = validated_candidates[:3] or normalized_candidates[:3]
-            return resolved_kind, shortlisted, reason, status, validation_notes
+            if resolved_kind not in validated_kind_set:
+                validated_kind_set.add(resolved_kind)
+                validated_candidates.append(normalized_candidate.model_copy(update={"kind": resolved_kind}))
+            if selected_kind is None:
+                selected_kind = resolved_kind
+                selected_reason = normalized_candidate.reason
         validation_notes.extend(notes)
 
+    if validated_candidates:
+        ranked_candidates = sorted(
+            validated_candidates,
+            key=lambda candidate: _visual_priority(
+                candidate,
+                preferred_kind=preferred_kind,
+                question=question,
+                metric_kind=metric_kind,
+                primary_measure=primary_measure,
+                comparison_measure=comparison_measure,
+                grouping_dimension=grouping_dimension,
+                time_field=time_field,
+                breakout_dimension=breakout_dimension,
+            ),
+        )
+        if preferred_kind and preferred_normalized in {normalize_visual_kind(candidate.kind) for candidate in ranked_candidates}:
+            selected_kind = preferred_normalized
+            selected_reason = next(
+                (candidate.reason for candidate in ranked_candidates if normalize_visual_kind(candidate.kind) == preferred_normalized),
+                selected_reason,
+            )
+            status = "validated"
+        else:
+            selected_kind = normalize_visual_kind(ranked_candidates[0].kind)
+            selected_reason = ranked_candidates[0].reason
+            if preferred_kind and selected_kind != preferred_normalized:
+                status = "fallback"
+                validation_notes.append(
+                    f"Preferred visual '{preferred_normalized}' was replaced by '{selected_kind}'."
+                )
+        curated_candidates: list[VisualChoiceCandidate] = []
+        curated_seen: set[str] = set()
+        for candidate in ranked_candidates:
+            normalized_kind = normalize_visual_kind(candidate.kind)
+            if normalized_kind in curated_seen:
+                continue
+            curated_candidates.append(_retier_candidate(candidate, tier="curated"))
+            curated_seen.add(normalized_kind)
+            if len(curated_candidates) >= CURATED_VISUAL_LIMIT:
+                break
+        if selected_kind not in curated_seen:
+            selected_candidate = next(
+                (candidate for candidate in ranked_candidates if normalize_visual_kind(candidate.kind) == selected_kind),
+                ranked_candidates[0],
+            )
+            curated_candidates = [_retier_candidate(selected_candidate, tier="curated"), *curated_candidates[: CURATED_VISUAL_LIMIT - 1]]
+            curated_seen = {normalize_visual_kind(candidate.kind) for candidate in curated_candidates}
+        advanced_candidates = [
+            _retier_candidate(candidate, tier="advanced")
+            for candidate in ranked_candidates
+            if normalize_visual_kind(candidate.kind) not in curated_seen
+        ][:ADVANCED_VISUAL_LIMIT]
+        return ResolvedVisualSelection(
+            selected_kind=selected_kind,
+            curated_candidates=curated_candidates,
+            advanced_candidates=advanced_candidates,
+            reason=selected_reason or ranked_candidates[0].reason,
+            status=status,
+            validation_notes=validation_notes,
+        )
+
     fallback = "standard_table"
-    normalized_candidates = normalized_candidates or deterministic_candidates[:3]
+    normalized_candidates = normalized_candidates or deterministic_candidates[:CURATED_VISUAL_LIMIT]
     validation_notes.append("No chart-safe visual candidate passed validation, so the section fell back to a standard table.")
-    return fallback, normalized_candidates[:3], normalized_candidates[0].reason if normalized_candidates else "Standard table fallback.", "fallback", validation_notes
+    curated_fallback = [
+        _retier_candidate(candidate, tier="curated")
+        for candidate in normalized_candidates[:CURATED_VISUAL_LIMIT]
+    ]
+    return ResolvedVisualSelection(
+        selected_kind=fallback,
+        curated_candidates=curated_fallback,
+        advanced_candidates=[],
+        reason=normalized_candidates[0].reason if normalized_candidates else "Standard table fallback.",
+        status="fallback",
+        validation_notes=validation_notes,
+    )

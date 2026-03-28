@@ -793,6 +793,29 @@ def _normalize_field_name(name: str) -> str:
     return normalized or "unnamed_field"
 
 
+def _field_name_tokens(name: str) -> tuple[str, ...]:
+    normalized = _normalize_field_name(name)
+    tokens = tuple(token for token in normalized.split("_") if token)
+    return tokens or ("unnamed_field",)
+
+
+def _field_name_has_hint(name: str, *hints: str) -> bool:
+    tokens = _field_name_tokens(name)
+    for hint in hints:
+        hint_tokens = tuple(token for token in _normalize_field_name(hint).split("_") if token)
+        if not hint_tokens:
+            continue
+        if len(hint_tokens) == 1:
+            if hint_tokens[0] in tokens:
+                return True
+            continue
+        max_start = len(tokens) - len(hint_tokens) + 1
+        for start in range(max_start):
+            if tokens[start : start + len(hint_tokens)] == hint_tokens:
+                return True
+    return False
+
+
 def _business_label(name: str) -> str:
     cleaned = name.replace("_", " ").replace("-", " ").strip()
     return re.sub(r"\s+", " ", cleaned).title() or "Unnamed field"
@@ -873,32 +896,28 @@ def _parse_bool(value: object) -> bool | None:
 
 
 def _looks_like_date_name(name: str) -> bool:
-    lowered = _normalize_field_name(name)
-    return any(
-        token in lowered
-        for token in (
-            "date",
-            "time",
-            "month",
-            "dob",
-            "birth",
-            "admit",
-            "discharge",
-            "opened",
-            "closed",
-            "created",
-            "updated",
-            "start",
-            "end",
-            "extract_ts",
-            "service",
-        )
+    return _field_name_has_hint(
+        name,
+        "date",
+        "time",
+        "month",
+        "dob",
+        "birth",
+        "admit",
+        "discharge",
+        "opened",
+        "closed",
+        "created",
+        "updated",
+        "start",
+        "end",
+        "extract_ts",
+        "service",
     )
 
 
 def _looks_like_period_name(name: str) -> bool:
-    lowered = _normalize_field_name(name)
-    return any(token in lowered for token in ("month", "period", "service_month"))
+    return _field_name_has_hint(name, "month", "period", "service_month")
 
 
 def _is_excel_serial_number(value: float) -> bool:
@@ -1012,13 +1031,24 @@ def _primitive_type_candidates(
 
     candidates: list[PrimitiveTypeCandidate] = []
     name_lower = name.lower()
-    normalized_name = _normalize_field_name(name)
     non_null_count = max(row_count - series.null_count(), 0)
-    name_has_identifier_hint = any(
-        token in normalized_name
-        for token in ("id", "key", "member", "patient", "encounter", "claim", "order", "ticket", "record", "case", "mrn", "csn", "nbr")
+    name_has_identifier_hint = _field_name_has_hint(
+        name,
+        "id",
+        "key",
+        "member",
+        "patient",
+        "encounter",
+        "claim",
+        "order",
+        "ticket",
+        "record",
+        "case",
+        "mrn",
+        "csn",
+        "nbr",
     )
-    code_like = any(token in normalized_name for token in HEALTHCARE_CODE_TOKENS)
+    code_like = _field_name_has_hint(name, *HEALTHCARE_CODE_TOKENS)
 
     if numeric_rate > 0:
         candidates.append(
@@ -1079,7 +1109,7 @@ def _primitive_type_candidates(
 
     if date_rate >= TYPE_THRESHOLD_STRONG and (_looks_like_date_name(name) or excel_serial_date_like):
         selected = "date"
-    elif boolean_rate >= TYPE_THRESHOLD_STRONG and any(token in normalized_name for token in ("flag", "status", "enrolled", "synthetic", "deceased")):
+    elif boolean_rate >= TYPE_THRESHOLD_STRONG and _field_name_has_hint(name, "flag", "status", "enrolled", "synthetic", "deceased"):
         selected = "boolean"
     elif unique_count >= max(1, non_null_count - 1) and non_null_count >= max(1, math.ceil(row_count * 0.6)) and name_has_identifier_hint:
         selected = "identifier_string"
@@ -1105,7 +1135,6 @@ def _semantic_role_hypotheses(
     row_count: int,
     length_stats: StringLengthStats | None,
 ) -> tuple[list[SemanticRoleHypothesis], str]:
-    lowered = _normalize_field_name(name)
     non_null_count = max(row_count - series.null_count(), 0)
     score: dict[str, float] = defaultdict(float)
     evidence: dict[str, list[str]] = defaultdict(list)
@@ -1129,19 +1158,19 @@ def _semantic_role_hypotheses(
         score["text"] += 2.0
         evidence["text"].append("String shape is better treated as note-like content.")
 
-    if any(token in lowered for token in ("amount", "revenue", "cost", "price", "hours", "count", "total", "rate", "score", "units", "budget", "forecast", "bp", "weight", "height", "temp", "a1c", "creatinine", "hemoglobin", "visit")):
+    if _field_name_has_hint(name, "amount", "revenue", "cost", "price", "hours", "count", "total", "rate", "score", "units", "budget", "forecast", "bp", "weight", "height", "temp", "a1c", "creatinine", "hemoglobin", "visit"):
         score["measure"] += 2.5
         evidence["measure"].append("Column name contains measure-like terminology.")
-    if any(token in lowered for token in ("date", "time", "month", "day", "dob", "birth", "admit", "discharge", "extract_ts")):
+    if _field_name_has_hint(name, "date", "time", "month", "day", "dob", "birth", "admit", "discharge", "extract_ts"):
         score["time"] += 2.5
         evidence["time"].append("Column name contains time-like terminology.")
-    if any(token in lowered for token in ("id", "identifier", "member", "patient", "encounter", "claim", "order", "case", "ticket", "record", "mrn", "npi", "csn", "nbr")):
+    if _field_name_has_hint(name, "id", "identifier", "member", "patient", "encounter", "claim", "order", "case", "ticket", "record", "mrn", "npi", "csn", "nbr"):
         score["identifier"] += 3.0
         evidence["identifier"].append("Column name contains identifier-like terminology.")
-    if any(token in lowered for token in ("note", "comment", "description", "summary", "detail", "sig", "allergies", "problem_list")):
+    if _field_name_has_hint(name, "note", "comment", "description", "summary", "detail", "sig", "allergies", "problem_list"):
         score["text"] += 2.5
         evidence["text"].append("Column name contains qualitative text terminology.")
-    if any(token in lowered for token in ("status", "type", "department", "payer", "plan", "facility", "language", "race", "ethnicity", "gender", "flag")):
+    if _field_name_has_hint(name, "status", "type", "department", "payer", "plan", "facility", "language", "race", "ethnicity", "gender", "flag"):
         score["dimension"] += 2.0
         evidence["dimension"].append("Column name contains dimension or context terminology.")
 
@@ -1334,7 +1363,7 @@ def _healthcare_field_semantic(
             review_required=True,
         )
 
-    if any(token in normalized_name for token in HEALTHCARE_CODE_TOKENS):
+    if _field_name_has_hint(field.name, *HEALTHCARE_CODE_TOKENS):
         evidence.append("Field name contains a healthcare code system hint.")
         return FieldSemantic(
             field_name=field.name,

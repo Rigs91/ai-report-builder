@@ -1,9 +1,11 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { startTransition, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 import {
+  applyReportFollowUpChange,
   adjustReport,
   approveRepairs,
   confirmReportStoryboard,
@@ -13,6 +15,7 @@ import {
   exportReportHtml,
   exportReportPdf,
   fetchDemoDatasets,
+  fetchReportFollowUp,
   fetchReportStatus,
   fetchSession,
   fetchWorkingLayerPreview,
@@ -26,12 +29,14 @@ import {
   rerunReportQc,
   runEvaluation,
   startReportGeneration,
+  submitReportFollowUp,
   updateAnalysisContext,
   updateReportStoryboard,
   uploadDataset,
 } from "@/lib/api";
 import { useReportStore } from "@/lib/store";
 import type {
+  AppViewMode,
   DemoDatasetInfo,
   ModuleIssue,
   RepairAction,
@@ -43,10 +48,16 @@ import type {
   WorkingLayerPreview,
 } from "@/lib/types";
 
+import { GuidedIntentStep } from "./guided-intent-step";
+import { GuidedRepairStep } from "./guided-repair-step";
+import { GuidedReportStep } from "./guided-report-step";
+import { GuidedUploadStep } from "./guided-upload-step";
 import { IntentStep, type ReportContractConfirmPayload } from "./intent-step";
+import { ReferenceDrawer } from "./reference-drawer";
 import { RepairStep } from "./repair-step";
 import { ReportStep } from "./report-step";
 import { UploadStep } from "./upload-step";
+import { ViewModeToggle } from "./view-mode-toggle";
 
 const FALLBACK_DEMO_DATASETS: DemoDatasetInfo[] = [
   {
@@ -170,6 +181,7 @@ type BusyState =
   | "generating_report"
   | "adjusting_report"
   | "refining_report"
+  | "asking_report_follow_up"
   | "rerunning_report_qc"
   | "exporting_html"
   | "exporting_pdf"
@@ -251,6 +263,24 @@ function currentStep(snapshot: SessionSnapshot | null, moduleIssue: ModuleIssue 
   }
 
   return "report";
+}
+
+function canFocusWorkflowStepForSnapshot(
+  target: WorkflowStep,
+  snapshot: SessionSnapshot | null,
+  moduleIssue: ModuleIssue | null,
+  holdRepairFocus: boolean,
+): boolean {
+  if (target === "upload") {
+    return true;
+  }
+  if (target === "repair") {
+    return Boolean(snapshot?.profile) || hasAnyRepairArtifacts(snapshot) || moduleIssue?.scope === "repair";
+  }
+  if (target === "contract") {
+    return hasCompleteRepairArtifacts(snapshot) && !holdRepairFocus;
+  }
+  return snapshot?.report_contract?.status === "confirmed" && !holdRepairFocus;
 }
 
 function deriveModuleIssueFromSnapshot(snapshot: SessionSnapshot | null): ModuleIssue | null {
@@ -665,6 +695,8 @@ function buildReportGenerationStatusMessage(
 
 export function ReportBuilderShell() {
   const {
+    appViewMode,
+    workflowStep,
     sessionId,
     snapshot,
     intentBrief,
@@ -672,6 +704,8 @@ export function ReportBuilderShell() {
     intentPrompt,
     repairDecisions,
     error,
+    setAppViewMode,
+    setWorkflowStep,
     setSessionId,
     setSnapshot,
     setIntentBrief,
@@ -680,22 +714,31 @@ export function ReportBuilderShell() {
     setRepairDecisions,
     setError,
   } = useReportStore();
+  const pathname = usePathname();
+  const [locationSearch, setLocationSearch] = useState(() => (typeof window === "undefined" ? "" : window.location.search));
   const [storeHydrated, setStoreHydrated] = useState(() => useReportStore.persist.hasHydrated());
   const [busyState, setBusyState] = useState<BusyState>("bootstrapping");
   const [demoDatasets, setDemoDatasets] = useState<DemoDatasetInfo[]>(FALLBACK_DEMO_DATASETS);
-  const [focusedStep, setFocusedStep] = useState<WorkflowStep>("upload");
+  const [focusedStep, setFocusedStep] = useState<WorkflowStep>(workflowStep);
+  const [referenceOpen, setReferenceOpen] = useState(false);
   const [holdRepairFocus, setHoldRepairFocus] = useState(false);
+  const [classicRepairPage, setClassicRepairPage] = useState<"strategy" | "review_decisions" | "build" | "proof_preview" | "working_layer" | undefined>(undefined);
+  const [classicReportView, setClassicReportView] = useState<"report" | "adjust" | "ask" | "trust" | undefined>(undefined);
   const [moduleIssue, setModuleIssue] = useState<ModuleIssue | null>(null);
   const [workingLayerPreview, setWorkingLayerPreview] = useState<WorkingLayerPreview | null>(null);
   const [reportContractPollMessage, setReportContractPollMessage] = useState<string | null>(null);
   const [reportGenerationPollMessage, setReportGenerationPollMessage] = useState<string | null>(null);
   const [reportGenerationMonitor, setReportGenerationMonitor] = useState<ReportGenerationMonitor | null>(null);
+  const [followUpStarterPrompts, setFollowUpStarterPrompts] = useState<string[]>([]);
   const lastWorkflowStep = useRef<WorkflowStep>("upload");
   const manualFocusVersion = useRef(0);
   const suppressAutoAdvance = useRef(false);
   const autoSemanticKickoffKey = useRef<string | null>(null);
   const autoContractKickoffKey = useRef<string | null>(null);
   const autoSuggestionKickoffKey = useRef<string | null>(null);
+  const pendingViewModeSync = useRef<AppViewMode | null>(null);
+  const pendingStepSync = useRef<WorkflowStep | null>(null);
+  const requestedStepRef = useRef<WorkflowStep | null>(null);
   const reportGenerationWatchToken = useRef(0);
   const latestIntentBriefRef = useRef(intentBrief);
 
@@ -723,6 +766,66 @@ export function ReportBuilderShell() {
   const repairUnlocked = Boolean(effectiveSnapshot?.profile);
   const contractUnlocked = hasCompleteRepairArtifacts(effectiveSnapshot);
   const reportUnlocked = effectiveSnapshot?.report_contract?.status === "confirmed";
+  const currentLocationParams = useMemo(
+    () => new URLSearchParams(locationSearch.startsWith("?") ? locationSearch.slice(1) : locationSearch),
+    [locationSearch],
+  );
+  const requestedViewParam = currentLocationParams.get("view");
+  const requestedStepParam = currentLocationParams.get("step");
+  const currentViewMode: AppViewMode = appViewMode ?? "guided";
+  const workflowHref = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set("view", currentViewMode);
+    params.set("step", focusedStep);
+    if (sessionId) {
+      params.set("session", sessionId);
+    }
+    return `/?${params.toString()}`;
+  }, [currentViewMode, focusedStep, sessionId]);
+  const referenceHref = useMemo(() => {
+    const params = new URLSearchParams();
+    params.set("view", currentViewMode);
+    params.set("step", focusedStep);
+    if (sessionId) {
+      params.set("session", sessionId);
+    }
+    params.set("return", workflowHref);
+    return `/reference?${params.toString()}`;
+  }, [currentViewMode, focusedStep, sessionId, workflowHref]);
+
+  useEffect(() => {
+    if (busyState !== "bootstrapping") {
+      return;
+    }
+    requestedStepRef.current =
+      requestedStepParam === "upload" ||
+      requestedStepParam === "repair" ||
+      requestedStepParam === "contract" ||
+      requestedStepParam === "report"
+        ? requestedStepParam
+        : null;
+  }, [busyState, requestedStepParam]);
+
+  useEffect(() => {
+    if (!storeHydrated || busyState !== "bootstrapping") {
+      return;
+    }
+    if (requestedStepRef.current) {
+      return;
+    }
+    if (workflowStep !== focusedStep) {
+      setFocusedStep(workflowStep);
+    }
+  }, [busyState, focusedStep, storeHydrated, workflowStep]);
+
+  useEffect(() => {
+    if (!storeHydrated || busyState === "bootstrapping") {
+      return;
+    }
+    if (workflowStep !== focusedStep) {
+      setWorkflowStep(focusedStep);
+    }
+  }, [busyState, focusedStep, setWorkflowStep, storeHydrated, workflowStep]);
 
   useEffect(() => {
     const persistApi = useReportStore.persist;
@@ -737,6 +840,43 @@ export function ReportBuilderShell() {
 
     return unsubscribe;
   }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") {
+      return;
+    }
+    const syncLocationSearch = () => setLocationSearch(window.location.search);
+    syncLocationSearch();
+    window.addEventListener("popstate", syncLocationSearch);
+    return () => {
+      window.removeEventListener("popstate", syncLocationSearch);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!storeHydrated) {
+      return;
+    }
+    if (requestedViewParam === "classic" || requestedViewParam === "guided") {
+      if (pendingViewModeSync.current) {
+        if (requestedViewParam === pendingViewModeSync.current) {
+          pendingViewModeSync.current = null;
+        }
+        return;
+      }
+      if (requestedViewParam !== currentViewMode) {
+        setAppViewMode(requestedViewParam);
+      }
+    }
+  }, [currentViewMode, requestedViewParam, setAppViewMode, storeHydrated]);
+
+  const handleViewModeChange = useCallback(
+    (value: AppViewMode) => {
+      pendingViewModeSync.current = value;
+      setAppViewMode(value);
+    },
+    [setAppViewMode],
+  );
 
   useEffect(() => {
     if (!storeHydrated) {
@@ -754,7 +894,14 @@ export function ReportBuilderShell() {
         }
 
         const bootIssue = deriveModuleIssueFromSnapshot(current);
+        const bootRepairHold = Boolean(hasCompleteRepairArtifacts(current) && !current.semantic_model && !current.report_contract);
         lastWorkflowStep.current = currentStep(current, bootIssue);
+        const requestedBootStep = requestedStepRef.current;
+        const nextFocusedStep =
+          requestedBootStep && canFocusWorkflowStepForSnapshot(requestedBootStep, current, bootIssue, bootRepairHold)
+            ? requestedBootStep
+            : lastWorkflowStep.current;
+        requestedStepRef.current = null;
         suppressAutoAdvance.current = false;
 
         startTransition(() => {
@@ -765,8 +912,8 @@ export function ReportBuilderShell() {
           setIntentPrompt(current.report_contract?.raw_prompt ?? current.intent_brief?.raw_prompt ?? "");
           setRepairDecisions(repairDecisionDefaults(current));
           setWorkingLayerPreview(current.working_layer_preview ?? null);
-          setHoldRepairFocus(Boolean(hasCompleteRepairArtifacts(current) && !current.semantic_model && !current.report_contract));
-          setFocusedStep("upload");
+          setHoldRepairFocus(bootRepairHold);
+          setFocusedStep(nextFocusedStep);
           setModuleIssue(bootIssue);
           setError(null);
         });
@@ -781,6 +928,7 @@ export function ReportBuilderShell() {
         }
 
         lastWorkflowStep.current = "upload";
+        requestedStepRef.current = null;
         suppressAutoAdvance.current = false;
 
         startTransition(() => {
@@ -791,7 +939,7 @@ export function ReportBuilderShell() {
           setIntentPrompt("");
           setRepairDecisions(repairDecisionDefaults(fresh));
           setWorkingLayerPreview(fresh.working_layer_preview ?? null);
-          setFocusedStep("upload");
+          setFocusedStep(lastWorkflowStep.current);
           setHoldRepairFocus(false);
           setModuleIssue(null);
           setError(null);
@@ -1803,6 +1951,124 @@ export function ReportBuilderShell() {
     }
   }
 
+  async function handleSubmitReportFollowUp(question: string) {
+    if (!sessionId) {
+      return;
+    }
+
+    await runTask("asking_report_follow_up", async () => {
+      const response = await submitReportFollowUp(sessionId, { question });
+      const thread = response.thread ?? [];
+      setFollowUpStarterPrompts(response.starter_prompts ?? []);
+      const nextSnapshot = effectiveSnapshot
+        ? ({
+            ...effectiveSnapshot,
+            report_follow_up_thread: thread,
+          } as SessionSnapshot)
+        : null;
+      startTransition(() => {
+        if (nextSnapshot) {
+          setSnapshot(nextSnapshot);
+        }
+      });
+    });
+  }
+
+  async function handleApplyReportFollowUpChange(turnId: string, choiceId?: string) {
+    if (!sessionId) {
+      return;
+    }
+
+    stopReportGenerationWatch();
+    setBusyState("adjusting_report");
+    setError(null);
+    let handedOffToBackground = false;
+    try {
+      const applied = await applyReportFollowUpChange(sessionId, turnId, {
+        choice_id: choiceId ?? null,
+      });
+      const baselineSnapshot = mergeSnapshots(applied, effectiveSnapshot);
+      if (baselineSnapshot.report_generation_run?.status === "running") {
+        const settled = await pollForReportGeneration(sessionId, baselineSnapshot);
+        const settledSnapshot = settled.snapshot;
+        if (settled.backgroundWatchRequired) {
+          handedOffToBackground = true;
+          const nextIssue = deriveModuleIssueFromSnapshot(settledSnapshot);
+          startTransition(() => {
+            setSnapshot(settledSnapshot);
+            setIntentBrief(settledSnapshot.intent_brief ?? intentBrief ?? null);
+            setReportContract(settledSnapshot.report_contract ?? null);
+            setModuleIssue(nextIssue);
+          });
+          setBusyState(null);
+          void watchReportGenerationInBackground(sessionId, settledSnapshot);
+          return;
+        }
+        const hydrated = await requestMethodology(sessionId).catch(() => settledSnapshot);
+        const nextSnapshot = mergeSnapshots(hydrated, settledSnapshot);
+        const nextIssue = deriveModuleIssueFromSnapshot(nextSnapshot);
+        startTransition(() => {
+          setSnapshot(nextSnapshot);
+          setIntentBrief(nextSnapshot.intent_brief ?? intentBrief ?? null);
+          setReportContract(nextSnapshot.report_contract ?? null);
+          setModuleIssue(nextIssue);
+        });
+        return;
+      }
+
+      const hydrated = await requestMethodology(sessionId).catch(() => applied);
+      const nextSnapshot = mergeSnapshots(hydrated, baselineSnapshot);
+      startTransition(() => {
+        setSnapshot(nextSnapshot);
+        setIntentBrief(nextSnapshot.intent_brief ?? intentBrief ?? null);
+        setReportContract(nextSnapshot.report_contract ?? null);
+      });
+    } catch (caught) {
+      setReportGenerationMonitor(null);
+      setReportGenerationPollMessage(null);
+      setError(caught instanceof Error ? caught.message : "Something went wrong.");
+    } finally {
+      if (!handedOffToBackground) {
+        setBusyState(null);
+        setReportGenerationPollMessage(null);
+      }
+    }
+  }
+
+  async function handlePromoteFollowUpToRevision(prompt: string) {
+    if (!prompt.trim()) {
+      return;
+    }
+    await handleRefineReport(prompt.trim(), "full_report");
+  }
+
+  function handlePromoteFollowUpToNewQuestion(prompt: string) {
+    const trimmed = prompt.trim();
+    if (!trimmed) {
+      return;
+    }
+    startTransition(() => {
+      setIntentPrompt(trimmed);
+      setWorkflowStep("contract");
+      setError(null);
+    });
+    setFocusedStep("contract");
+    setHoldRepairFocus(false);
+    setReferenceOpen(false);
+  }
+
+  function handleOpenClassicProofExplorer() {
+    setClassicRepairPage("proof_preview");
+    handleViewModeChange("classic");
+    focusStepManually("repair");
+  }
+
+  function handleOpenClassicAdjustments() {
+    setClassicReportView("adjust");
+    handleViewModeChange("classic");
+    focusStepManually("report");
+  }
+
   useEffect(() => {
     autoSemanticKickoffKey.current = null;
     autoContractKickoffKey.current = null;
@@ -1881,6 +2147,52 @@ export function ReportBuilderShell() {
     stopReportGenerationWatch,
     storeHydrated,
     watchReportGenerationInBackground,
+  ]);
+
+  useEffect(() => {
+    if (!storeHydrated || !sessionId) {
+      return;
+    }
+    if (effectiveSnapshot?.report_contract?.status !== "confirmed") {
+      setFollowUpStarterPrompts([]);
+      return;
+    }
+
+    let cancelled = false;
+    void fetchReportFollowUp(sessionId)
+      .then((response) => {
+        const thread = response.thread ?? [];
+        if (cancelled) {
+          return;
+        }
+        setFollowUpStarterPrompts(response.starter_prompts ?? []);
+        const currentThreadLength = effectiveSnapshot?.report_follow_up_thread?.length ?? 0;
+        if (thread.length !== currentThreadLength && effectiveSnapshot) {
+          startTransition(() => {
+            setSnapshot({
+              ...effectiveSnapshot,
+              report_follow_up_thread: thread,
+            });
+          });
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setFollowUpStarterPrompts([]);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    effectiveSnapshot,
+    effectiveSnapshot?.rendered_report?.revision_count,
+    effectiveSnapshot?.report_contract?.status,
+    effectiveSnapshot?.report_follow_up_thread?.length,
+    sessionId,
+    setSnapshot,
+    storeHydrated,
   ]);
 
   useEffect(() => {
@@ -2069,23 +2381,95 @@ export function ReportBuilderShell() {
     }));
   }
 
-  function canFocusStep(target: WorkflowStep) {
-    if (isNavigationLocked(busyState)) {
-      return target === focusedStep;
-    }
-    if (target === "upload") {
-      return true;
-    }
-    if (target === "repair") {
-      return Boolean(effectiveSnapshot?.profile) || hasAnyRepairArtifacts(effectiveSnapshot) || moduleIssue?.scope === "repair";
-    }
-    if (target === "contract") {
-      return hasCompleteRepairArtifacts(effectiveSnapshot) && !holdRepairFocus;
-    }
-    return reportUnlocked && !holdRepairFocus;
-  }
+  const canFocusStep = useCallback(
+    (target: WorkflowStep) => {
+      if (isNavigationLocked(busyState)) {
+        return target === focusedStep;
+      }
+      if (target === "upload") {
+        return true;
+      }
+      if (target === "repair") {
+        return Boolean(effectiveSnapshot?.profile) || hasAnyRepairArtifacts(effectiveSnapshot) || moduleIssue?.scope === "repair";
+      }
+      if (target === "contract") {
+        return hasCompleteRepairArtifacts(effectiveSnapshot) && !holdRepairFocus;
+      }
+      return reportUnlocked && !holdRepairFocus;
+    },
+    [busyState, effectiveSnapshot, focusedStep, holdRepairFocus, moduleIssue?.scope, reportUnlocked],
+  );
 
   useEffect(() => {
+    if (!storeHydrated || busyState === "bootstrapping") {
+      return;
+    }
+    const hasPendingExternalViewRequest =
+      (requestedViewParam === "classic" || requestedViewParam === "guided") &&
+      requestedViewParam !== currentViewMode &&
+      !pendingViewModeSync.current;
+    const hasPendingBootstrapStepRequest = requestedStepRef.current !== null && requestedStepRef.current !== focusedStep;
+    if (hasPendingExternalViewRequest || hasPendingBootstrapStepRequest) {
+      return;
+    }
+    const params = new URLSearchParams(locationSearch.startsWith("?") ? locationSearch.slice(1) : locationSearch);
+    let changed = false;
+    let stepChanged = false;
+    if (params.get("view") !== currentViewMode) {
+      params.set("view", currentViewMode);
+      changed = true;
+    }
+    if (params.get("step") !== focusedStep) {
+      params.set("step", focusedStep);
+      changed = true;
+      stepChanged = true;
+    }
+    if (sessionId) {
+      if (params.get("session") !== sessionId) {
+        params.set("session", sessionId);
+        changed = true;
+      }
+    } else if (params.has("session")) {
+      params.delete("session");
+      changed = true;
+    }
+    if (!changed) {
+      return;
+    }
+    if (stepChanged) {
+      pendingStepSync.current = focusedStep;
+    }
+    const query = params.toString();
+    window.history.replaceState(null, "", query ? `${pathname}?${query}` : pathname);
+    setLocationSearch(query ? `?${query}` : "");
+  }, [busyState, currentViewMode, focusedStep, locationSearch, pathname, requestedViewParam, sessionId, storeHydrated]);
+
+  useEffect(() => {
+    if (!storeHydrated) {
+      return;
+    }
+    if (
+      requestedStepParam === "upload" ||
+      requestedStepParam === "repair" ||
+      requestedStepParam === "contract" ||
+      requestedStepParam === "report"
+    ) {
+      if (pendingStepSync.current) {
+        if (requestedStepParam === pendingStepSync.current) {
+          pendingStepSync.current = null;
+        }
+        return;
+      }
+      if (requestedStepParam !== focusedStep) {
+        setFocusedStep(requestedStepParam);
+      }
+    }
+  }, [focusedStep, requestedStepParam, storeHydrated]);
+
+  useEffect(() => {
+    if (busyState === "bootstrapping") {
+      return;
+    }
     const tryingToMovePastRepairHold =
       holdRepairFocus &&
       effectiveSnapshot?.repair_execution_receipt &&
@@ -2151,12 +2535,16 @@ export function ReportBuilderShell() {
       <div className="mx-auto w-full max-w-[1480px] px-5 py-6 lg:px-8">
         <div className="space-y-6">
           <SessionHeader
+            appViewMode={currentViewMode}
             datasetName={uploadName(effectiveSnapshot) ?? "No dataset loaded"}
             currentStage={effectiveSnapshot?.session.stage ?? "bootstrapping"}
             moduleMeta={MODULE_META[focusedStep]}
             title={shellHeaderTitle(focusedStep, effectiveSnapshot)}
             subtitle={shellHeaderSubtitle(focusedStep, effectiveSnapshot)}
             chips={buildShellHeaderChips(focusedStep, effectiveSnapshot, effectiveReportContract)}
+            referenceHref={referenceHref}
+            onOpenReference={() => setReferenceOpen(true)}
+            onViewModeChange={handleViewModeChange}
           />
 
           {error ? (
@@ -2232,146 +2620,315 @@ export function ReportBuilderShell() {
             </div>
           ) : null}
 
-          <SlimModuleStepper
-            currentStep={focusedStep}
-            resolvedStep={step}
-            canFocusStep={canFocusStep}
-            onFocusStep={focusStepManually}
-          />
+          {currentViewMode === "classic" ? (
+            <>
+              <SlimModuleStepper
+                currentStep={focusedStep}
+                resolvedStep={step}
+                canFocusStep={canFocusStep}
+                onFocusStep={focusStepManually}
+              />
 
-          <StepTrustStrip
-            label={`${MODULE_META[focusedStep].label} trust strip`}
-            summary={buildTrustStripSummary(focusedStep, effectiveSnapshot, effectiveReportContract)}
-            items={buildTrustStripItems(focusedStep, effectiveSnapshot, effectiveReportContract)}
-          />
+              <StepTrustStrip
+                label={`${MODULE_META[focusedStep].label} trust strip`}
+                summary={buildTrustStripSummary(focusedStep, effectiveSnapshot, effectiveReportContract)}
+                items={buildTrustStripItems(focusedStep, effectiveSnapshot, effectiveReportContract)}
+              />
+            </>
+          ) : (
+            <>
+              <GuidedModuleRail
+                currentStep={focusedStep}
+                resolvedStep={step}
+                canFocusStep={canFocusStep}
+                onFocusStep={focusStepManually}
+              />
+              <GuidedCurrentStepSummary
+                step={focusedStep}
+                snapshot={effectiveSnapshot}
+                moduleIssue={moduleIssue}
+                reportContract={effectiveReportContract}
+              />
+            </>
+          )}
 
           {focusedStep === "upload" ? (
-            <UploadStep
-              key={`${effectiveSnapshot?.profile?.generated_at ?? "empty"}:${uploadName(effectiveSnapshot) ?? "no-upload"}`}
-              profile={effectiveSnapshot?.profile ?? null}
-              ingestionPreview={effectiveSnapshot?.ingestion_preview ?? null}
-              runState={effectiveSnapshot?.run_state ?? null}
-              moduleIssue={moduleIssue?.scope === "upload" ? moduleIssue : null}
-              isBusy={
-                busyState === "bootstrapping" ||
-                busyState === "uploading" ||
-                busyState === "updating_analysis_context"
-              }
-              uploadName={uploadName(effectiveSnapshot)}
-              isActive={step === "upload"}
-              preferredDomain={effectiveSnapshot?.session.preferred_domain ?? "auto"}
-              selectedSheet={effectiveSnapshot?.session.selected_sheet ?? effectiveSnapshot?.profile?.ingestion_audit?.selected_sheet ?? null}
-              supportingSheets={effectiveSnapshot?.session.supporting_sheets ?? []}
-              demoDatasets={demoDatasets}
-              isLoadingDemo={busyState === "loading_demo"}
-              onFileSelected={handleUpload}
-              onLoadDemo={handleLoadDemo}
-              onUpdateAnalysisContext={handleUpdateAnalysisContext}
-              onRetryProfile={handleRetryProfile}
-              onContinue={() => focusStepManually("repair")}
-            />
+            currentViewMode === "classic" ? (
+              <UploadStep
+                key={`${effectiveSnapshot?.profile?.generated_at ?? "empty"}:${uploadName(effectiveSnapshot) ?? "no-upload"}`}
+                profile={effectiveSnapshot?.profile ?? null}
+                ingestionPreview={effectiveSnapshot?.ingestion_preview ?? null}
+                runState={effectiveSnapshot?.run_state ?? null}
+                readinessSummary={effectiveSnapshot?.readiness_summary ?? null}
+                moduleIssue={moduleIssue?.scope === "upload" ? moduleIssue : null}
+                isBusy={
+                  busyState === "bootstrapping" ||
+                  busyState === "uploading" ||
+                  busyState === "updating_analysis_context"
+                }
+                uploadName={uploadName(effectiveSnapshot)}
+                isActive={step === "upload"}
+                preferredDomain={effectiveSnapshot?.session.preferred_domain ?? "auto"}
+                selectedSheet={effectiveSnapshot?.session.selected_sheet ?? effectiveSnapshot?.profile?.ingestion_audit?.selected_sheet ?? null}
+                supportingSheets={effectiveSnapshot?.session.supporting_sheets ?? []}
+                demoDatasets={demoDatasets}
+                isLoadingDemo={busyState === "loading_demo"}
+                onFileSelected={handleUpload}
+                onLoadDemo={handleLoadDemo}
+                onUpdateAnalysisContext={handleUpdateAnalysisContext}
+                onRetryProfile={handleRetryProfile}
+                onContinue={() => focusStepManually("repair")}
+              />
+            ) : (
+              <GuidedUploadStep
+                key={`${effectiveSnapshot?.profile?.generated_at ?? "empty"}:${uploadName(effectiveSnapshot) ?? "no-upload"}:guided`}
+                profile={effectiveSnapshot?.profile ?? null}
+                ingestionPreview={effectiveSnapshot?.ingestion_preview ?? null}
+                runState={effectiveSnapshot?.run_state ?? null}
+                readinessSummary={effectiveSnapshot?.readiness_summary ?? null}
+                moduleIssue={moduleIssue?.scope === "upload" ? moduleIssue : null}
+                isBusy={
+                  busyState === "bootstrapping" ||
+                  busyState === "uploading" ||
+                  busyState === "updating_analysis_context"
+                }
+                uploadName={uploadName(effectiveSnapshot)}
+                isActive={step === "upload"}
+                preferredDomain={effectiveSnapshot?.session.preferred_domain ?? "auto"}
+                selectedSheet={effectiveSnapshot?.session.selected_sheet ?? effectiveSnapshot?.profile?.ingestion_audit?.selected_sheet ?? null}
+                supportingSheets={effectiveSnapshot?.session.supporting_sheets ?? []}
+                demoDatasets={demoDatasets}
+                isLoadingDemo={busyState === "loading_demo"}
+                onFileSelected={handleUpload}
+                onLoadDemo={handleLoadDemo}
+                onUpdateAnalysisContext={handleUpdateAnalysisContext}
+                onRetryProfile={handleRetryProfile}
+                onContinue={() => focusStepManually("repair")}
+              />
+            )
           ) : null}
           {focusedStep === "repair" ? (
-            <RepairStep
-              key={`${effectiveSnapshot?.repair_plan?.generated_at ?? "repair-plan"}:${effectiveSnapshot?.cleaned_dataset?.version_id ?? "no-working-layer"}:${effectiveSnapshot?.repair_execution_receipt?.generated_at ?? "no-receipt"}`}
-              repairPlan={effectiveSnapshot?.repair_plan ?? null}
-              cleanedDataset={effectiveSnapshot?.cleaned_dataset ?? null}
-              repairExecutionReceipt={effectiveSnapshot?.repair_execution_receipt ?? null}
-              workingLayerSummary={effectiveSnapshot?.working_layer_summary ?? null}
-              workingLayerPreview={workingLayerPreview ?? effectiveSnapshot?.working_layer_preview ?? null}
-              residualRiskSummary={effectiveSnapshot?.residual_risk_summary ?? null}
-              modelingReadiness={effectiveSnapshot?.modeling_readiness ?? null}
-              moduleIssue={moduleIssue?.scope === "repair" ? moduleIssue : null}
-              repairDecisions={repairDecisions}
-              isBusy={
-                busyState === "approving_repairs" ||
-                busyState === "loading_working_layer_preview" ||
-                busyState === "downloading_working_layer"
-              }
-              isActive={step === "repair" || holdRepairFocus}
-              onSetRepairDecision={setRepairDecision}
-              onApprove={handleApproveRepairs}
-              onLoadWorkingLayerPreview={handleLoadWorkingLayerPreview}
-              onDownloadWorkingLayer={handleDownloadWorkingLayer}
-              onRetryRepairPlan={handleRetryRepairPlan}
-              onContinue={handleContinueToContract}
-            />
+            currentViewMode === "classic" ? (
+              <RepairStep
+                key={`${effectiveSnapshot?.repair_plan?.generated_at ?? "repair-plan"}:${effectiveSnapshot?.cleaned_dataset?.version_id ?? "no-working-layer"}:${effectiveSnapshot?.repair_execution_receipt?.generated_at ?? "no-receipt"}:${classicRepairPage ?? "auto"}`}
+                repairPlan={effectiveSnapshot?.repair_plan ?? null}
+                cleanedDataset={effectiveSnapshot?.cleaned_dataset ?? null}
+                repairExecutionReceipt={effectiveSnapshot?.repair_execution_receipt ?? null}
+                workingLayerSummary={effectiveSnapshot?.working_layer_summary ?? null}
+                workingLayerPreview={workingLayerPreview ?? effectiveSnapshot?.working_layer_preview ?? null}
+                repairSummary={effectiveSnapshot?.repair_summary ?? null}
+                residualRiskSummary={effectiveSnapshot?.residual_risk_summary ?? null}
+                modelingReadiness={effectiveSnapshot?.modeling_readiness ?? null}
+                moduleIssue={moduleIssue?.scope === "repair" ? moduleIssue : null}
+                repairDecisions={repairDecisions}
+                isBusy={
+                  busyState === "approving_repairs" ||
+                  busyState === "loading_working_layer_preview" ||
+                  busyState === "downloading_working_layer"
+                }
+                isActive={step === "repair" || holdRepairFocus}
+                preferredPage={classicRepairPage}
+                onSetRepairDecision={setRepairDecision}
+                onApprove={handleApproveRepairs}
+                onLoadWorkingLayerPreview={handleLoadWorkingLayerPreview}
+                onDownloadWorkingLayer={handleDownloadWorkingLayer}
+                onRetryRepairPlan={handleRetryRepairPlan}
+                onContinue={handleContinueToContract}
+                onOpenProofExplorer={handleOpenClassicProofExplorer}
+              />
+            ) : (
+              <GuidedRepairStep
+                key={`${effectiveSnapshot?.repair_plan?.generated_at ?? "repair-plan"}:${effectiveSnapshot?.cleaned_dataset?.version_id ?? "no-working-layer"}:${effectiveSnapshot?.repair_execution_receipt?.generated_at ?? "no-receipt"}:guided`}
+                repairPlan={effectiveSnapshot?.repair_plan ?? null}
+                cleanedDataset={effectiveSnapshot?.cleaned_dataset ?? null}
+                repairExecutionReceipt={effectiveSnapshot?.repair_execution_receipt ?? null}
+                workingLayerSummary={effectiveSnapshot?.working_layer_summary ?? null}
+                workingLayerPreview={workingLayerPreview ?? effectiveSnapshot?.working_layer_preview ?? null}
+                repairSummary={effectiveSnapshot?.repair_summary ?? null}
+                residualRiskSummary={effectiveSnapshot?.residual_risk_summary ?? null}
+                modelingReadiness={effectiveSnapshot?.modeling_readiness ?? null}
+                moduleIssue={moduleIssue?.scope === "repair" ? moduleIssue : null}
+                repairDecisions={repairDecisions}
+                isBusy={
+                  busyState === "approving_repairs" ||
+                  busyState === "loading_working_layer_preview" ||
+                  busyState === "downloading_working_layer"
+                }
+                isActive={step === "repair" || holdRepairFocus}
+                onSetRepairDecision={setRepairDecision}
+                onApprove={handleApproveRepairs}
+                onLoadWorkingLayerPreview={handleLoadWorkingLayerPreview}
+                onDownloadWorkingLayer={handleDownloadWorkingLayer}
+                onRetryRepairPlan={handleRetryRepairPlan}
+                onContinue={handleContinueToContract}
+                onOpenProofExplorer={handleOpenClassicProofExplorer}
+              />
+            )
           ) : null}
           {focusedStep === "contract" ? (
-            <IntentStep
-              semanticModel={effectiveSnapshot?.semantic_model ?? null}
-              reportIntent={effectiveSnapshot?.report_intent ?? null}
-              reportStoryboard={effectiveSnapshot?.report_storyboard ?? null}
-              reportContract={effectiveReportContract}
-              moduleIssue={moduleIssue?.scope === "contract" ? moduleIssue : null}
-              prompt={intentPrompt}
-              isQuestionStale={isQuestionStale}
-              isBuildingSemanticModel={busyState === "building_semantic_model"}
-              isBuildingReportContract={busyState === "building_report_contract"}
-              isConfirmingReportContract={busyState === "confirming_report_contract"}
-              reportContractPollMessage={reportContractPollMessage}
-              isActive={step === "contract"}
-              onPromptChange={setIntentPrompt}
-              onRegenerateDraft={handleBuildReportContract}
-              onRegenerateSuggestions={handleGenerateReportSuggestions}
-              onConfirmContract={handleConfirmReportContract}
-              onContinue={() => focusStepManually("report")}
-            />
+            currentViewMode === "classic" ? (
+              <IntentStep
+                semanticModel={effectiveSnapshot?.semantic_model ?? null}
+                reportIntent={effectiveSnapshot?.report_intent ?? null}
+                reportStoryboard={effectiveSnapshot?.report_storyboard ?? null}
+                reportContract={effectiveReportContract}
+                moduleIssue={moduleIssue?.scope === "contract" ? moduleIssue : null}
+                prompt={intentPrompt}
+                isQuestionStale={isQuestionStale}
+                isBuildingSemanticModel={busyState === "building_semantic_model"}
+                isBuildingReportContract={busyState === "building_report_contract"}
+                isConfirmingReportContract={busyState === "confirming_report_contract"}
+                reportContractPollMessage={reportContractPollMessage}
+                isActive={step === "contract"}
+                onPromptChange={setIntentPrompt}
+                onRegenerateDraft={handleBuildReportContract}
+                onRegenerateSuggestions={handleGenerateReportSuggestions}
+                onConfirmContract={handleConfirmReportContract}
+                onContinue={() => focusStepManually("report")}
+              />
+            ) : (
+              <GuidedIntentStep
+                key={`${effectiveSnapshot?.report_storyboard?.generated_at ?? effectiveSnapshot?.report_contract?.generated_at ?? "contract"}:guided`}
+                semanticModel={effectiveSnapshot?.semantic_model ?? null}
+                reportIntent={effectiveSnapshot?.report_intent ?? null}
+                reportStoryboard={effectiveSnapshot?.report_storyboard ?? null}
+                reportContract={effectiveReportContract}
+                moduleIssue={moduleIssue?.scope === "contract" ? moduleIssue : null}
+                prompt={intentPrompt}
+                isQuestionStale={isQuestionStale}
+                isBuildingSemanticModel={busyState === "building_semantic_model"}
+                isBuildingReportContract={busyState === "building_report_contract"}
+                isConfirmingReportContract={busyState === "confirming_report_contract"}
+                reportContractPollMessage={reportContractPollMessage}
+                isActive={step === "contract"}
+                onPromptChange={setIntentPrompt}
+                onRegenerateDraft={handleBuildReportContract}
+                onRegenerateSuggestions={handleGenerateReportSuggestions}
+                onConfirmContract={handleConfirmReportContract}
+                onContinue={() => focusStepManually("report")}
+              />
+            )
           ) : null}
             {focusedStep === "report" ? (
-              <ReportStep
-                snapshot={effectiveSnapshot}
-                isBusy={
-                  busyState === "generating_report" ||
-                  busyState === "adjusting_report" ||
-                  busyState === "refining_report" ||
-                  busyState === "rerunning_report_qc" ||
-                  busyState === "exporting_html" ||
-                  busyState === "exporting_pdf" ||
-                  busyState === "running_evaluation"
-                }
-                busyState={busyState}
-                isActive={step === "report"}
-                moduleIssue={moduleIssue?.scope === "report" ? moduleIssue : null}
-                reportGenerationMessage={reportGenerationPollMessage}
-                reportGenerationMonitor={reportGenerationMonitor}
-                onGenerateReport={handleGenerateReport}
-                onRefineReport={handleRefineReport}
-                onUpdateStoryboard={handleUpdateReportStoryboard}
-                onExportHtml={handleExportHtml}
-                onExportPdf={handleExportPdf}
-                onRunEvaluation={handleRunEvaluation}
-                onRerunReportQc={handleRerunReportQc}
-              />
+              currentViewMode === "classic" ? (
+                <ReportStep
+                  key={`${effectiveSnapshot?.rendered_report?.revision_count ?? 0}:${effectiveSnapshot?.report_generation_run?.started_at ?? "no-run"}:${classicReportView ?? "report"}:classic`}
+                  snapshot={effectiveSnapshot}
+                  isBusy={
+                    busyState === "generating_report" ||
+                    busyState === "adjusting_report" ||
+                    busyState === "refining_report" ||
+                    busyState === "rerunning_report_qc" ||
+                    busyState === "exporting_html" ||
+                    busyState === "exporting_pdf" ||
+                    busyState === "running_evaluation"
+                  }
+                  busyState={busyState}
+                  isActive={step === "report"}
+                  preferredView={classicReportView}
+                  moduleIssue={moduleIssue?.scope === "report" ? moduleIssue : null}
+                  reportGenerationMessage={reportGenerationPollMessage}
+                  reportGenerationMonitor={reportGenerationMonitor}
+                  onGenerateReport={handleGenerateReport}
+                  onRefineReport={handleRefineReport}
+                  onUpdateStoryboard={handleUpdateReportStoryboard}
+                  onExportHtml={handleExportHtml}
+                  onExportPdf={handleExportPdf}
+                  onRunEvaluation={handleRunEvaluation}
+                  onRerunReportQc={handleRerunReportQc}
+                  followUpStarterPrompts={followUpStarterPrompts}
+                  isFollowUpBusy={
+                    busyState === "asking_report_follow_up"
+                    || busyState === "adjusting_report"
+                    || busyState === "refining_report"
+                  }
+                  onSubmitReportFollowUp={handleSubmitReportFollowUp}
+                  onApplyReportFollowUpChange={handleApplyReportFollowUpChange}
+                  onPromoteFollowUpToRevision={handlePromoteFollowUpToRevision}
+                  onPromoteFollowUpToNewQuestion={handlePromoteFollowUpToNewQuestion}
+                  onOpenClassicAdjustments={handleOpenClassicAdjustments}
+                />
+              ) : (
+                <GuidedReportStep
+                  key={`${effectiveSnapshot?.rendered_report?.revision_count ?? 0}:${effectiveSnapshot?.report_generation_run?.started_at ?? "no-run"}:guided`}
+                  snapshot={effectiveSnapshot}
+                  isBusy={
+                    busyState === "generating_report" ||
+                    busyState === "adjusting_report" ||
+                    busyState === "refining_report" ||
+                    busyState === "rerunning_report_qc" ||
+                    busyState === "exporting_html" ||
+                    busyState === "exporting_pdf" ||
+                    busyState === "running_evaluation"
+                  }
+                  busyState={busyState}
+                  isActive={step === "report"}
+                  moduleIssue={moduleIssue?.scope === "report" ? moduleIssue : null}
+                  reportGenerationMessage={reportGenerationPollMessage}
+                  reportGenerationMonitor={reportGenerationMonitor}
+                  onGenerateReport={handleGenerateReport}
+                  onRefineReport={handleRefineReport}
+                  onUpdateStoryboard={handleUpdateReportStoryboard}
+                  onExportHtml={handleExportHtml}
+                  onExportPdf={handleExportPdf}
+                  onRunEvaluation={handleRunEvaluation}
+                  onRerunReportQc={handleRerunReportQc}
+                  followUpStarterPrompts={followUpStarterPrompts}
+                  isFollowUpBusy={
+                    busyState === "asking_report_follow_up"
+                    || busyState === "adjusting_report"
+                    || busyState === "refining_report"
+                  }
+                  onSubmitReportFollowUp={handleSubmitReportFollowUp}
+                  onApplyReportFollowUpChange={handleApplyReportFollowUpChange}
+                  onPromoteFollowUpToRevision={handlePromoteFollowUpToRevision}
+                  onPromoteFollowUpToNewQuestion={handlePromoteFollowUpToNewQuestion}
+                  onOpenClassicAdjustments={handleOpenClassicAdjustments}
+                />
+              )
             ) : null}
         </div>
       </div>
+      <ReferenceDrawer
+        open={referenceOpen}
+        onClose={() => setReferenceOpen(false)}
+        src={`${referenceHref}&embedded=1`}
+        workflowHref={workflowHref}
+      />
     </main>
   );
 }
 
 function BadgeForStage({ currentStage }: { currentStage: string }) {
   return (
-    <span className="rounded-full border border-line bg-white/75 px-4 py-2 text-sm font-semibold text-stone-700">
+    <span className="pointer-events-none rounded-full border border-line bg-white/75 px-4 py-2 text-sm font-semibold text-stone-700">
       Stage: {humanizeToken(currentStage)}
     </span>
   );
 }
 
 function SessionHeader({
+  appViewMode,
   datasetName,
   currentStage,
   moduleMeta,
   title,
   subtitle,
   chips,
+  referenceHref,
+  onOpenReference,
+  onViewModeChange,
 }: {
+  appViewMode: AppViewMode;
   datasetName: string;
   currentStage: string;
   moduleMeta: { label: string; eyebrow: string };
   title: string;
   subtitle: string;
   chips: ShellChip[];
+  referenceHref: string;
+  onOpenReference: () => void;
+  onViewModeChange: (value: AppViewMode) => void;
 }) {
   return (
     <section className="rounded-[28px] border border-line bg-white/80 px-5 py-5 shadow-[0_18px_40px_rgba(15,23,42,0.06)]">
@@ -2388,17 +2945,33 @@ function SessionHeader({
           <h1 className="text-[2rem] font-semibold tracking-[-0.03em] text-foreground lg:text-[2.35rem]">{title}</h1>
           <p className="max-w-4xl text-sm leading-6 text-muted">{subtitle}</p>
         </div>
-        <div className="flex flex-wrap items-center gap-2 lg:max-w-[460px] lg:justify-end">
-          <BadgeForStage currentStage={currentStage} />
-          {chips.map((chip) => (
-            <StatusChip key={chip.label} label={chip.label} tone={chip.tone} />
-          ))}
-          <Link
-            href="/reference"
-            className="rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 transition hover:border-stone-400"
-          >
-            Reference
-          </Link>
+        <div className="flex flex-col gap-3 lg:max-w-[640px] lg:items-end">
+          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            <div className="relative z-20 shrink-0">
+              <ViewModeToggle value={appViewMode} onChange={onViewModeChange} />
+            </div>
+            <button
+              type="button"
+              data-testid="open-reference-drawer"
+              onClick={onOpenReference}
+              className="rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-semibold text-stone-700 transition hover:border-stone-400"
+            >
+              Reference
+            </button>
+            <Link
+              href={referenceHref}
+              data-testid="open-reference-page"
+              className="rounded-full border border-line bg-surface px-4 py-2 text-sm font-semibold text-stone-700 transition hover:border-line-strong"
+            >
+              Full reference
+            </Link>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 lg:justify-end">
+            <BadgeForStage currentStage={currentStage} />
+            {chips.map((chip) => (
+              <StatusChip key={chip.label} label={chip.label} tone={chip.tone} />
+            ))}
+          </div>
         </div>
       </div>
     </section>
@@ -2474,6 +3047,105 @@ function StepTrustStrip({ label, summary, items }: { label: string; summary: str
   );
 }
 
+function GuidedModuleRail({
+  currentStep,
+  resolvedStep,
+  canFocusStep,
+  onFocusStep,
+}: {
+  currentStep: WorkflowStep;
+  resolvedStep: WorkflowStep;
+  canFocusStep: (step: WorkflowStep) => boolean;
+  onFocusStep: (step: WorkflowStep) => void;
+}) {
+  return (
+    <section className="rounded-[24px] border border-line bg-white/75 p-3">
+      <div className="grid gap-2 md:grid-cols-4">
+        {MODULE_ORDER.map((moduleId, index) => {
+          const meta = MODULE_META[moduleId];
+          const unlocked = canFocusStep(moduleId);
+          const active = currentStep === moduleId;
+          const completed = MODULE_ORDER.indexOf(resolvedStep) > index;
+          return (
+            <button
+              key={moduleId}
+              type="button"
+              disabled={!unlocked}
+              onClick={() => onFocusStep(moduleId)}
+              className={`rounded-[18px] border px-4 py-3 text-left transition ${
+                active
+                  ? "border-accent bg-accent-soft/55 text-foreground shadow-[0_10px_24px_rgba(30,106,100,0.10)]"
+                  : "border-line bg-white/80 text-foreground hover:border-line-strong"
+              } ${!unlocked ? "cursor-not-allowed opacity-55" : ""}`}
+              data-testid={`guided-rail-${moduleId}`}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">{meta.eyebrow}</p>
+                  <p className="mt-1 text-sm font-semibold">{meta.label}</p>
+                </div>
+                <span className="text-xs text-muted">{completed ? "Done" : active ? "Now" : unlocked ? "Ready" : "Locked"}</span>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function GuidedCurrentStepSummary({
+  step,
+  snapshot,
+  moduleIssue,
+  reportContract,
+}: {
+  step: WorkflowStep;
+  snapshot: SessionSnapshot | null;
+  moduleIssue: ModuleIssue | null;
+  reportContract: SessionSnapshot["report_contract"] | null;
+}) {
+  const items =
+    step === "upload"
+      ? [
+          snapshot?.profile ? `Selected sheet: ${snapshot.profile.ingestion_audit?.selected_sheet ?? "Pending"}` : "Choose a dataset to begin profiling.",
+          snapshot?.profile ? `Readiness: ${humanizeToken(snapshot.profile.readiness_decision?.status ?? "needs_review")}` : "No dataset profile is available yet.",
+        ]
+      : step === "repair"
+        ? [
+            snapshot?.repair_plan ? `${snapshot.repair_plan.actions?.length ?? 0} repair actions are in scope.` : "Repair strategy is pending.",
+            snapshot?.modeling_readiness ? `Readiness: ${humanizeToken(snapshot.modeling_readiness.status)}` : "Working-layer readiness is not available yet.",
+          ]
+        : step === "contract"
+          ? [
+              reportContract?.raw_prompt ? `Current question: ${reportContract.raw_prompt}` : "Choose or write the operator question.",
+              reportContract?.status ? `Draft status: ${humanizeToken(reportContract.status)}` : "Storyboard draft has not started yet.",
+            ]
+          : [
+              snapshot?.rendered_report ? `Report title: ${snapshot.rendered_report.title_text}` : "Generate the report after Module 3 confirmation.",
+              snapshot?.report_quality_check?.verdict ? `QC: ${humanizeToken(snapshot.report_quality_check.verdict)}` : "QC verdict will appear after generation.",
+            ];
+
+  return (
+    <section className="rounded-[24px] border border-line bg-white/75 p-4" data-testid="guided-current-step-summary">
+      <div className="flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div className="space-y-1">
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-muted">Current step</p>
+          <p className="text-sm font-semibold text-foreground">{MODULE_META[step].description}</p>
+          {moduleIssue ? <p className="text-sm leading-6 text-warning">{moduleIssue.message}</p> : null}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {items.map((item) => (
+            <span key={item} className="rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-stone-700">
+              {item}
+            </span>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 function StatusChip({ label, tone = "neutral" }: { label: string; tone?: ShellTone }) {
   const toneClass =
     tone === "accent"
@@ -2481,7 +3153,7 @@ function StatusChip({ label, tone = "neutral" }: { label: string; tone?: ShellTo
       : tone === "warning"
         ? "border-warning/30 bg-warning-soft/45 text-stone-900"
         : "border-line bg-white text-stone-700";
-  return <span className={`rounded-full border px-3 py-1.5 text-sm font-medium ${toneClass}`}>{label}</span>;
+  return <span className={`pointer-events-none rounded-full border px-3 py-1.5 text-sm font-medium ${toneClass}`}>{label}</span>;
 }
 
 function shellHeaderTitle(step: WorkflowStep, snapshot: SessionSnapshot | null): string {

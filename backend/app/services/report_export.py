@@ -229,6 +229,54 @@ def _render_svg_line_chart(rows: list[dict[str, object]], label_key: str, numeri
     )
 
 
+def _render_svg_butterfly_chart(rows: list[dict[str, object]], label_key: str, numeric_keys: list[str]) -> str:
+    series_keys = numeric_keys[:2]
+    if len(series_keys) < 2:
+        return _render_visual_error("Butterfly chart unavailable", "Paired numeric series are required for a butterfly chart export.")
+
+    left_key, right_key = series_keys
+    width = 760
+    height = 300
+    center_x = width / 2
+    top = 22
+    row_height = 38
+    available_width = width / 2 - 88
+    max_value = max(
+        [
+            1.0,
+            *[abs(float(row.get(left_key, 0) or 0)) for row in rows[:6]],
+            *[abs(float(row.get(right_key, 0) or 0)) for row in rows[:6]],
+        ]
+    )
+
+    items: list[str] = [
+        f'<svg viewBox="0 0 {width} {height}" class="chart-svg" role="img" aria-label="Butterfly chart preview">',
+        f'<line x1="{center_x:.1f}" y1="{top - 8}" x2="{center_x:.1f}" y2="{height - 28}" stroke="#cad4cf" stroke-width="1" />',
+        f'<text x="{center_x - 10:.1f}" y="18" text-anchor="end" font-size="12" fill="#5d6a68">{html.escape(left_key)}</text>',
+        f'<text x="{center_x + 10:.1f}" y="18" text-anchor="start" font-size="12" fill="#5d6a68">{html.escape(right_key)}</text>',
+    ]
+
+    for index, row in enumerate(rows[:6]):
+        y = top + index * row_height
+        label = html.escape(str(row.get(label_key, "Item")))
+        left_value = abs(float(row.get(left_key, 0) or 0))
+        right_value = abs(float(row.get(right_key, 0) or 0))
+        left_width = 0.0 if max_value <= 0 else (left_value / max_value) * available_width
+        right_width = 0.0 if max_value <= 0 else (right_value / max_value) * available_width
+        items.extend(
+            [
+                f'<rect x="{center_x - left_width:.1f}" y="{y:.1f}" width="{left_width:.1f}" height="20" rx="4" fill="#206c68" />',
+                f'<rect x="{center_x:.1f}" y="{y:.1f}" width="{right_width:.1f}" height="20" rx="4" fill="#c17a2c" />',
+                f'<text x="{center_x - 12:.1f}" y="{y + 14:.1f}" text-anchor="end" font-size="11" fill="#1f2c2c">{left_value:.1f}</text>',
+                f'<text x="{center_x + 12:.1f}" y="{y + 14:.1f}" text-anchor="start" font-size="11" fill="#1f2c2c">{right_value:.1f}</text>',
+                f'<text x="{center_x:.1f}" y="{y + 35:.1f}" text-anchor="middle" font-size="11" fill="#5d6a68">{label[:22]}</text>',
+            ]
+        )
+
+    items.append("</svg>")
+    return "".join(items)
+
+
 def _render_visual(block: RenderedBlock | None) -> str:
     if not block:
         return "<p class=\"muted\">Primary visual unavailable.</p>"
@@ -247,8 +295,10 @@ def _render_visual(block: RenderedBlock | None) -> str:
     if visual_kind in KPI_VISUAL_KINDS:
         return _render_kpi_visual(rows)
 
-    if visual_kind in {"line_chart", "multi_line_chart", "area_chart", "stacked_area_chart", "sparkline", "rolling_average_chart", "run_chart"}:
+    if visual_kind in {"line_chart", "multi_line_chart", "area_chart", "stacked_area_chart", "sparkline", "rolling_average_chart", "run_chart", "kpi_trend"}:
         return _render_svg_line_chart(rows, label_key, numeric_keys)
+    if visual_kind == "butterfly_chart":
+        return _render_svg_butterfly_chart(rows, label_key, numeric_keys)
     if visual_kind in {"stacked_bar_chart", "percent_stacked_bar"}:
         return _render_svg_bar_chart(rows, label_key, numeric_keys, stacked=True)
     if visual_kind in {"horizontal_bar", "bar_chart", "grouped_bar_chart", "lollipop_chart", "dot_plot", "dumbbell_chart", "funnel_chart", "waterfall_chart"}:

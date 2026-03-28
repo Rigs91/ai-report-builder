@@ -420,6 +420,9 @@
           },
           "title": "Evidence Rows",
           "type": "array"
+        },
+        "action_capabilities": {
+          "$ref": "#/$defs/SectionActionCapabilities"
         }
       },
       "required": [
@@ -453,6 +456,7 @@
             "lollipop_chart",
             "dot_plot",
             "dumbbell_chart",
+            "butterfly_chart",
             "line_chart",
             "multi_line_chart",
             "area_chart",
@@ -731,6 +735,20 @@
           "title": "Visual Candidates",
           "type": "array"
         },
+        "curated_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Curated Validated Visuals",
+          "type": "array"
+        },
+        "advanced_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Advanced Validated Visuals",
+          "type": "array"
+        },
         "renderer_family": {
           "anyOf": [
             {
@@ -774,6 +792,148 @@
       "title": "ComputedVisualData",
       "type": "object"
     },
+    "SectionActionCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "metric_shape": {
+          "default": "unknown",
+          "enum": [
+            "scalar",
+            "ranked",
+            "multi_series",
+            "trend",
+            "distribution",
+            "composition",
+            "relationship",
+            "process",
+            "table",
+            "unknown"
+          ],
+          "title": "Metric Shape",
+          "type": "string"
+        },
+        "current_visual_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "kpi_card",
+                "multi_kpi_panel",
+                "kpi_trend",
+                "kpi_variance",
+                "bullet_chart",
+                "progress_bar",
+                "traffic_light",
+                "bar_chart",
+                "horizontal_bar",
+                "grouped_bar_chart",
+                "stacked_bar_chart",
+                "percent_stacked_bar",
+                "lollipop_chart",
+                "dot_plot",
+                "dumbbell_chart",
+                "butterfly_chart",
+                "line_chart",
+                "multi_line_chart",
+                "area_chart",
+                "stacked_area_chart",
+                "sparkline",
+                "rolling_average_chart",
+                "run_chart",
+                "calendar_heatmap",
+                "histogram",
+                "box_plot",
+                "percentile_chart",
+                "scatter_plot",
+                "bubble_chart",
+                "scatter_trend",
+                "correlation_heatmap",
+                "donut_chart",
+                "treemap",
+                "waterfall_chart",
+                "funnel_chart",
+                "ranked_table",
+                "matrix_table",
+                "heatmap_table",
+                "standard_table",
+                "table",
+                "hierarchical_table",
+                "kpi_row"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Visual Kind"
+        },
+        "current_visual_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Visual Family"
+        },
+        "supported_visual_families": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supported Visual Families",
+          "type": "array"
+        },
+        "supports_cosmetic_visual_swap": {
+          "default": false,
+          "title": "Supports Cosmetic Visual Swap",
+          "type": "boolean"
+        },
+        "benchmark_status": {
+          "default": "unsupported",
+          "enum": [
+            "available",
+            "needs_input",
+            "unsupported"
+          ],
+          "title": "Benchmark Status",
+          "type": "string"
+        },
+        "threshold_policy_source": {
+          "default": "none",
+          "enum": [
+            "computed_visual",
+            "semantic_policy",
+            "user_input",
+            "none"
+          ],
+          "title": "Threshold Policy Source",
+          "type": "string"
+        },
+        "traffic_light_status": {
+          "default": "unsupported",
+          "enum": [
+            "available",
+            "needs_input",
+            "unsupported"
+          ],
+          "title": "Traffic Light Status",
+          "type": "string"
+        },
+        "capability_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Capability Notes",
+          "type": "array"
+        }
+      },
+      "title": "SectionActionCapabilities",
+      "type": "object"
+    },
     "VisualChoiceCandidate": {
       "additionalProperties": false,
       "properties": {
@@ -794,6 +954,7 @@
             "lollipop_chart",
             "dot_plot",
             "dumbbell_chart",
+            "butterfly_chart",
             "line_chart",
             "multi_line_chart",
             "area_chart",
@@ -837,6 +998,27 @@
           ],
           "title": "Confidence",
           "type": "string"
+        },
+        "tier": {
+          "default": "curated",
+          "enum": [
+            "curated",
+            "advanced"
+          ],
+          "title": "Tier",
+          "type": "string"
+        },
+        "validation_rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation Rationale"
         },
         "renderer_family": {
           "anyOf": [

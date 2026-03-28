@@ -3,6 +3,7 @@ import type {
   RefinementScope,
   IntentBrief,
   RepairActionDecision,
+  ReportFollowUpResponse,
   ReportStatusSnapshot,
   SessionSnapshot,
   TemplateDefinition,
@@ -71,6 +72,39 @@ export async function fetchSession(sessionId: string): Promise<SessionSnapshot> 
 export async function fetchReportStatus(sessionId: string): Promise<ReportStatusSnapshot> {
   return parseResponse(
     await fetch(`${API_BASE_URL}/api/sessions/${sessionId}/report-status`, { cache: "no-store" }),
+  );
+}
+
+export async function fetchReportFollowUp(sessionId: string): Promise<ReportFollowUpResponse> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/api/sessions/${sessionId}/report-follow-up`, { cache: "no-store" }),
+  );
+}
+
+export async function submitReportFollowUp(
+  sessionId: string,
+  payload: { question: string },
+): Promise<ReportFollowUpResponse> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/api/sessions/${sessionId}/report-follow-up`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  );
+}
+
+export async function applyReportFollowUpChange(
+  sessionId: string,
+  turnId: string,
+  payload: { choice_id?: string | null } = {},
+): Promise<SessionSnapshot> {
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/api/sessions/${sessionId}/report-follow-up/${turnId}/apply`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
   );
 }
 

@@ -1,0 +1,71 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "auto_apply_count": {
+      "default": 0,
+      "title": "Auto Apply Count",
+      "type": "integer"
+    },
+    "review_required_count": {
+      "default": 0,
+      "title": "Review Required Count",
+      "type": "integer"
+    },
+    "approved_count": {
+      "default": 0,
+      "title": "Approved Count",
+      "type": "integer"
+    },
+    "deferred_count": {
+      "default": 0,
+      "title": "Deferred Count",
+      "type": "integer"
+    },
+    "working_layer_ready": {
+      "default": false,
+      "title": "Working Layer Ready",
+      "type": "boolean"
+    },
+    "modeling_readiness_status": {
+      "default": "needs_review",
+      "enum": [
+        "ready",
+        "ready_with_caveats",
+        "needs_review",
+        "blocked"
+      ],
+      "title": "Modeling Readiness Status",
+      "type": "string"
+    },
+    "next_action": {
+      "title": "Next Action",
+      "type": "string"
+    },
+    "what_executes_now": {
+      "items": {
+        "type": "string"
+      },
+      "title": "What Executes Now",
+      "type": "array"
+    },
+    "residual_risks": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Residual Risks",
+      "type": "array"
+    },
+    "check_taxonomy": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Check Taxonomy",
+      "type": "array"
+    }
+  },
+  "required": [
+    "next_action"
+  ],
+  "title": "Module2RepairSummary",
+  "type": "object"
+}

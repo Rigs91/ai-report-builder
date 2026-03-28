@@ -1,0 +1,111 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "dataset_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Dataset Name"
+    },
+    "selected_sheet": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Selected Sheet"
+    },
+    "resolved_domain": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved Domain"
+    },
+    "resolved_entity": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Resolved Entity"
+    },
+    "row_count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Row Count"
+    },
+    "column_count": {
+      "anyOf": [
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Column Count"
+    },
+    "readiness_status": {
+      "default": "needs_review",
+      "enum": [
+        "ready",
+        "ready_with_caveats",
+        "needs_review",
+        "blocked"
+      ],
+      "title": "Readiness Status",
+      "type": "string"
+    },
+    "conclusion": {
+      "title": "Conclusion",
+      "type": "string"
+    },
+    "key_risks": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Key Risks",
+      "type": "array"
+    },
+    "promising_signals": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Promising Signals",
+      "type": "array"
+    }
+  },
+  "required": [
+    "conclusion"
+  ],
+  "title": "Module1ReadinessSummary",
+  "type": "object"
+}

@@ -1,0 +1,661 @@
+{
+  "$defs": {
+    "ReportFollowUpEditChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "choice_id": {
+          "title": "Choice Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "curated",
+                "advanced"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tier"
+        },
+        "validation_rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation Rationale"
+        },
+        "apply_route": {
+          "anyOf": [
+            {
+              "enum": [
+                "storyboard_update",
+                "refine",
+                "new_question"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Apply Route"
+        },
+        "requires_regeneration": {
+          "default": false,
+          "title": "Requires Regeneration",
+          "type": "boolean"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        }
+      },
+      "required": [
+        "choice_id",
+        "label"
+      ],
+      "title": "ReportFollowUpEditChoice",
+      "type": "object"
+    },
+    "ReportFollowUpEditProposal": {
+      "additionalProperties": false,
+      "properties": {
+        "intent": {
+          "enum": [
+            "change_visual",
+            "add_section",
+            "remove_section",
+            "reorder_section",
+            "retitle_section",
+            "change_report_mode",
+            "change_focus",
+            "change_grouping",
+            "change_metric",
+            "change_time_grain",
+            "change_narrative_tone",
+            "change_report_length"
+          ],
+          "title": "Intent",
+          "type": "string"
+        },
+        "state": {
+          "default": "ready",
+          "enum": [
+            "ready",
+            "needs_input",
+            "blocked"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "apply_route": {
+          "anyOf": [
+            {
+              "enum": [
+                "storyboard_update",
+                "refine",
+                "new_question"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Apply Route"
+        },
+        "requires_regeneration": {
+          "default": false,
+          "title": "Requires Regeneration",
+          "type": "boolean"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/ReportFollowUpEditTarget"
+          },
+          "title": "Targets",
+          "type": "array"
+        },
+        "current_state_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Current State Summary",
+          "type": "array"
+        },
+        "preview_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Preview Summary",
+          "type": "array"
+        },
+        "unchanged_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unchanged Summary",
+          "type": "array"
+        },
+        "blocked_request_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Blocked Request Reason"
+        },
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/ReportFollowUpEditChoice"
+          },
+          "title": "Choices",
+          "type": "array"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        }
+      },
+      "required": [
+        "intent",
+        "summary",
+        "rationale"
+      ],
+      "title": "ReportFollowUpEditProposal",
+      "type": "object"
+    },
+    "ReportFollowUpEditTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Block Id"
+        },
+        "block_ordinal": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Block Ordinal"
+        },
+        "block_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Block Title"
+        },
+        "metric_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Metric Id"
+        },
+        "field_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field Name"
+        }
+      },
+      "title": "ReportFollowUpEditTarget",
+      "type": "object"
+    },
+    "ReportFollowUpEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "source_type": {
+          "enum": [
+            "report_brief",
+            "rendered_report",
+            "computed_report_data",
+            "report_quality_check",
+            "methodology",
+            "semantic_model",
+            "dataset_query"
+          ],
+          "title": "Source Type",
+          "type": "string"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Ref"
+        }
+      },
+      "required": [
+        "label",
+        "source_type"
+      ],
+      "title": "ReportFollowUpEvidence",
+      "type": "object"
+    },
+    "ReportFollowUpSuggestion": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "report_revision",
+            "new_question",
+            "new_section"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt"
+        }
+      },
+      "required": [
+        "action",
+        "label"
+      ],
+      "title": "ReportFollowUpSuggestion",
+      "type": "object"
+    },
+    "ReportFollowUpTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "answer": {
+          "title": "Answer",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "answered_from_report",
+            "answered_from_dataset",
+            "actionable_report_edit",
+            "requires_report_revision",
+            "unsupported"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "source_classification": {
+          "enum": [
+            "report_context",
+            "dataset_query",
+            "actionable_report_edit",
+            "revision_request",
+            "unsupported"
+          ],
+          "title": "Source Classification",
+          "type": "string"
+        },
+        "intent_lane": {
+          "enum": [
+            "explain",
+            "analyze",
+            "edit_presentation",
+            "edit_analysis",
+            "unsupported"
+          ],
+          "title": "Intent Lane",
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "report_only",
+            "current_cleaned_dataset",
+            "requires_new_report",
+            "unsupported"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "persistence": {
+          "default": "answer_only",
+          "enum": [
+            "none",
+            "answer_only",
+            "proposal_pending",
+            "applied"
+          ],
+          "title": "Persistence",
+          "type": "string"
+        },
+        "truth_source": {
+          "enum": [
+            "rendered_report",
+            "computed_report",
+            "methodology",
+            "bounded_dataset_query",
+            "semantic_model",
+            "unsupported"
+          ],
+          "title": "Truth Source",
+          "type": "string"
+        },
+        "why_this_path": {
+          "title": "Why This Path",
+          "type": "string"
+        },
+        "material_change_level": {
+          "default": "none",
+          "enum": [
+            "none",
+            "cosmetic",
+            "analytical",
+            "structural"
+          ],
+          "title": "Material Change Level",
+          "type": "string"
+        },
+        "report_change_consequence": {
+          "default": "no_report_change",
+          "enum": [
+            "no_report_change",
+            "proposal_only",
+            "will_regenerate",
+            "needs_new_report"
+          ],
+          "title": "Report Change Consequence",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/ReportFollowUpEvidence"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "used_dataset_query": {
+          "default": false,
+          "title": "Used Dataset Query",
+          "type": "boolean"
+        },
+        "suggested_actions": {
+          "items": {
+            "$ref": "#/$defs/ReportFollowUpSuggestion"
+          },
+          "title": "Suggested Actions",
+          "type": "array"
+        },
+        "edit_proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportFollowUpEditProposal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "input_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Tokens"
+        },
+        "output_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tokens"
+        },
+        "total_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Tokens"
+        },
+        "estimated_cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Cost Usd"
+        },
+        "applied_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied At"
+        },
+        "applied_via": {
+          "anyOf": [
+            {
+              "enum": [
+                "storyboard_update",
+                "refine",
+                "new_question"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied Via"
+        },
+        "applied_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Applied Summary",
+          "type": "array"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn_id",
+        "question",
+        "answer",
+        "outcome",
+        "source_classification",
+        "intent_lane",
+        "scope",
+        "truth_source",
+        "why_this_path"
+      ],
+      "title": "ReportFollowUpTurn",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "latest_turn": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReportFollowUpTurn"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "thread": {
+      "items": {
+        "$ref": "#/$defs/ReportFollowUpTurn"
+      },
+      "title": "Thread",
+      "type": "array"
+    },
+    "starter_prompts": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Starter Prompts",
+      "type": "array"
+    }
+  },
+  "title": "ReportFollowUpResponse",
+  "type": "object"
+}

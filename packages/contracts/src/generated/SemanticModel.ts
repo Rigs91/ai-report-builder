@@ -58,6 +58,14 @@ export type TimeField = string | null;
 export type AmbiguityNotes = string[];
 export type ExclusionRules = string[];
 export type DerivedMetrics = DerivedMetricDefinition[];
+export type MetricKey = string;
+export type MetricLabel = string;
+export type BenchmarkFamily = string;
+export type Status = "available" | "needs_input" | "unsupported";
+export type TargetHint = string | null;
+export type Rationale = string;
+export type BenchmarkPolicies = SemanticBenchmarkPolicy[];
+export type SupportabilityNotes = string[];
 export type Assumptions = string[];
 export type Warnings = string[];
 export type GeneratedAt = string;
@@ -73,6 +81,9 @@ export interface SemanticModel {
   time_fields?: TimeFields;
   kpi_candidates?: KpiCandidates;
   derived_metrics?: DerivedMetrics;
+  concept_aliases?: ConceptAliases;
+  benchmark_policies?: BenchmarkPolicies;
+  supportability_notes?: SupportabilityNotes;
   assumptions?: Assumptions;
   warnings?: Warnings;
   generated_at?: GeneratedAt;
@@ -121,4 +132,15 @@ export interface DerivedMetricDefinition {
 }
 export interface SourceFieldMap {
   [k: string]: string;
+}
+export interface ConceptAliases {
+  [k: string]: string[];
+}
+export interface SemanticBenchmarkPolicy {
+  metric_key: MetricKey;
+  metric_label: MetricLabel;
+  benchmark_family: BenchmarkFamily;
+  status?: Status;
+  target_hint?: TargetHint;
+  rationale: Rationale;
 }

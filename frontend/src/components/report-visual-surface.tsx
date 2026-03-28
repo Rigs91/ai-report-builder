@@ -38,6 +38,7 @@ const CATEGORY_KINDS = new Set([
   "lollipop_chart",
   "dot_plot",
   "dumbbell_chart",
+  "butterfly_chart",
   "line_chart",
   "multi_line_chart",
   "area_chart",
@@ -94,6 +95,7 @@ function supportsTopN(kind: string) {
     "lollipop_chart",
     "dot_plot",
     "dumbbell_chart",
+    "butterfly_chart",
     "donut_chart",
     "treemap",
     "funnel_chart",
@@ -184,6 +186,60 @@ function buildChartOption(
       yKeys: effectiveYKeys,
       seriesKey: visual.series_key ?? null,
     });
+    if (kind === "butterfly_chart") {
+      const mirroredSeries = series.slice(0, 2);
+      if (mirroredSeries.length !== 2) {
+        return { error: "The butterfly chart requires exactly two comparable series in the current section payload." };
+      }
+      const leftValues = mirroredSeries[0].data.map((value) => -(Math.abs(value) || 0));
+      const rightValues = mirroredSeries[1].data.map((value) => Math.abs(value) || 0);
+      const maxAbs = Math.max(
+        ...leftValues.map((value) => Math.abs(value)),
+        ...rightValues.map((value) => Math.abs(value)),
+        1,
+      );
+      return {
+        option: {
+          color: [palette[1], palette[0]],
+          animationDuration: 350,
+          tooltip: { trigger: "axis" },
+          legend: { top: 0 },
+          grid: { left: 28, right: 20, top: 44, bottom: 42, containLabel: true },
+          xAxis: {
+            type: "value",
+            min: -maxAbs,
+            max: maxAbs,
+            axisLabel: {
+              color: "#627273",
+              formatter: (value: number) => formatCellValue(Math.abs(value)),
+            },
+            splitLine: { lineStyle: { color: "rgba(31,44,44,0.08)" } },
+          },
+          yAxis: {
+            type: "category",
+            data: categories,
+            axisLabel: { color: "#627273" },
+            axisLine: { lineStyle: { color: "rgba(31,44,44,0.14)" } },
+          },
+          series: [
+            {
+              type: "bar",
+              name: mirroredSeries[0].name,
+              data: leftValues,
+              barMaxWidth: 20,
+              itemStyle: { color: palette[1] },
+            },
+            {
+              type: "bar",
+              name: mirroredSeries[1].name,
+              data: rightValues,
+              barMaxWidth: 20,
+              itemStyle: { color: palette[0] },
+            },
+          ],
+        },
+      };
+    }
     const orientation = visual.orientation ?? (kind === "horizontal_bar" ? "horizontal" : "vertical");
     const isLine = ["line_chart", "multi_line_chart", "area_chart", "stacked_area_chart", "sparkline", "rolling_average_chart", "run_chart"].includes(kind);
     const isArea = ["area_chart", "stacked_area_chart"].includes(kind);

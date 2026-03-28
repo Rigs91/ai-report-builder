@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime, timedelta, timezone
 
 import httpx
@@ -8,12 +9,14 @@ import polars as pl
 import pytest
 from fastapi.testclient import TestClient
 
+from app.api import routes as api_routes
 from app.config import get_settings
 from app.main import app
 from app.models.contracts import AiRuntimeMetadata, ModuleAiUsageSummary, ReportContract, ReportGenerationRun, StoryboardBlock
-from app.services import ai_runtime, intent, methodology, profiling, provider_runtime, report_compute, report_planning, report_quality, report_rendering, report_visual_registry, report_writer, semantic, sessions as sessions_service
+from app.services import ai_runtime, intent, methodology, profiling, provider_runtime, report_compute, report_contract_planner as report_contract_planner_service, report_follow_up as report_follow_up_service, report_planning, report_quality, report_rendering, report_visual_registry, report_writer, semantic, sessions as sessions_service
 from app.services.sessions import SessionStore
-from backend.tests.helpers import dataset_path, load_manifest
+from app.services.report_contract_planner import FixtureReportContractPlanner
+from backend.tests.helpers import dataset_path, load_manifest, sample_dataset_path
 
 
 class _StubHttpxResponse:
@@ -207,6 +210,16 @@ def test_demo_dataset_reference_endpoint_lists_messy_operations() -> None:
     assert "messy_operations" in dataset_ids
 
 
+def test_demo_dataset_reference_endpoint_does_not_require_session_store() -> None:
+    client = TestClient(app)
+    app.dependency_overrides[api_routes.get_store] = lambda: (_ for _ in ()).throw(RuntimeError("store should not be required"))
+    try:
+        response = client.get("/api/reference/demo-datasets")
+        response.raise_for_status()
+    finally:
+        app.dependency_overrides.pop(api_routes.get_store, None)
+
+
 def test_generate_report_requires_repairs_to_be_approved() -> None:
     client = TestClient(app)
 
@@ -230,6 +243,10 @@ def test_generate_report_from_demo_dataset_flow() -> None:
     demo_response = client.post(f"/api/sessions/{session_id}/load-demo/messy_operations")
     demo_response.raise_for_status()
     demo_payload = demo_response.json()
+    assert demo_payload["readiness_summary"]["conclusion"]
+    assert demo_payload["readiness_summary"]["readiness_status"] in {"ready", "ready_with_caveats", "needs_review", "blocked"}
+    assert demo_payload["repair_summary"]["what_executes_now"] or demo_payload["repair_summary"]["check_taxonomy"]
+    assert demo_payload["repair_summary"]["next_action"]
     actions = demo_payload["repair_plan"]["actions"]
     approved = [
         item["action_id"]
@@ -277,6 +294,342 @@ def test_generate_report_from_demo_dataset_flow() -> None:
     assert payload["report_quality_check"]["verdict"] in {"pass", "warn", "fail"}
     assert payload["methodology"]["report_plan_summary"]
     assert payload["methodology"]["metric_definitions"]
+
+
+def _build_generated_demo_report_session(client: TestClient) -> str:
+    session_id = client.post("/api/sessions").json()["session"]["session_id"]
+    demo_response = client.post(f"/api/sessions/{session_id}/load-demo/messy_operations")
+    demo_response.raise_for_status()
+    actions = demo_response.json()["repair_plan"]["actions"]
+    approved = [
+        item["action_id"]
+        for item in actions
+        if item["kind"] in {"trim_whitespace", "normalize_blank_to_null", "normalize_category_case", "parse_datetime"}
+    ]
+    approval_response = client.post(
+        f"/api/sessions/{session_id}/repair-approval",
+        json={
+            "action_decisions": [
+                *[{"action_id": action_id, "decision": "apply"} for action_id in approved],
+                *[
+                    {"action_id": item["action_id"], "decision": "defer"}
+                    for item in actions
+                    if item.get("requires_review") and item["action_id"] not in approved
+                ],
+            ]
+        },
+    )
+    approval_response.raise_for_status()
+    client.get(f"/api/sessions/{session_id}/semantic-model").raise_for_status()
+    client.post(
+        f"/api/sessions/{session_id}/intent",
+        json={"prompt": "Monitor SLA risk and incident backlog for leadership this week."},
+    ).raise_for_status()
+    report_response = client.post(f"/api/sessions/{session_id}/generate-report")
+    report_response.raise_for_status()
+    assert report_response.json()["session"]["stage"] == "report_generated"
+    return session_id
+
+
+def test_report_follow_up_supports_report_dataset_actionable_revision_and_unsupported_outcomes(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(app)
+    session_id = _build_generated_demo_report_session(client)
+
+    report_answer = client.post(
+        f"/api/sessions/{session_id}/report-follow-up",
+        json={"question": "What is the main takeaway from this report?"},
+    )
+    report_answer.raise_for_status()
+    report_payload = report_answer.json()
+    assert report_payload["latest_turn"]["outcome"] == "answered_from_report"
+    assert report_payload["latest_turn"]["intent_lane"] == "explain"
+    assert report_payload["latest_turn"]["report_change_consequence"] == "no_report_change"
+    assert report_payload["thread"][-1]["provider"] in {"fixture", "deterministic", "openai", "ollama"}
+
+    actionable_answer = client.post(
+        f"/api/sessions/{session_id}/report-follow-up",
+        json={"question": "Add a 4th part to the storyboard to make the report longer."},
+    )
+    actionable_answer.raise_for_status()
+    actionable_payload = actionable_answer.json()
+    assert actionable_payload["latest_turn"]["outcome"] == "actionable_report_edit"
+    assert actionable_payload["latest_turn"]["intent_lane"] == "edit_analysis"
+    assert actionable_payload["latest_turn"]["report_change_consequence"] == "proposal_only"
+    assert actionable_payload["latest_turn"]["edit_proposal"]["intent"] == "add_section"
+    assert actionable_payload["latest_turn"]["edit_proposal"]["state"] == "needs_input"
+    assert actionable_payload["latest_turn"]["edit_proposal"]["choices"]
+
+    revision_answer = client.post(
+        f"/api/sessions/{session_id}/report-follow-up",
+        json={"question": "Revise this report to focus on queue backlog by owner."},
+    )
+    revision_answer.raise_for_status()
+    revision_payload = revision_answer.json()
+    assert revision_payload["latest_turn"]["outcome"] == "requires_report_revision"
+    assert revision_payload["latest_turn"]["scope"] == "requires_new_report"
+    assert revision_payload["latest_turn"]["report_change_consequence"] == "needs_new_report"
+    assert any(item["action"] == "report_revision" for item in revision_payload["latest_turn"]["suggested_actions"])
+
+    unsupported_answer = client.post(
+        f"/api/sessions/{session_id}/report-follow-up",
+        json={"question": "What is the patient satisfaction score for these incidents?"},
+    )
+    unsupported_answer.raise_for_status()
+    unsupported_payload = unsupported_answer.json()
+    assert unsupported_payload["latest_turn"]["outcome"] == "unsupported"
+    assert any(item["action"] == "new_question" for item in unsupported_payload["latest_turn"]["suggested_actions"])
+
+
+def test_report_follow_up_apply_endpoint_updates_storyboard_and_preserves_thread(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(app)
+    session_id = _build_generated_demo_report_session(client)
+
+    def _stub_execute(self, session_id: str, *, started_at: str, generation_token: str) -> None:
+        time.sleep(0.2)
+        return None
+
+    monkeypatch.setattr(SessionStore, "_execute_report_generation", _stub_execute)
+
+    actionable = client.post(
+        f"/api/sessions/{session_id}/report-follow-up",
+        json={"question": "Change the visual for section 1."},
+    )
+    actionable.raise_for_status()
+    actionable_payload = actionable.json()
+    latest_turn = actionable_payload["latest_turn"]
+    assert latest_turn["outcome"] == "actionable_report_edit"
+    assert latest_turn["edit_proposal"]["intent"] == "change_visual"
+    assert latest_turn["edit_proposal"]["state"] == "needs_input"
+    assert len(latest_turn["edit_proposal"]["choices"]) >= 4
+    assert any(choice.get("tier") == "advanced" for choice in latest_turn["edit_proposal"]["choices"])
+    choice_id = latest_turn["edit_proposal"]["choices"][0]["choice_id"]
+
+    applied = client.post(
+        f"/api/sessions/{session_id}/report-follow-up/{latest_turn['turn_id']}/apply",
+        json={"choice_id": choice_id},
+    )
+    applied.raise_for_status()
+    applied_payload = applied.json()
+
+    assert applied_payload["report_follow_up_thread"][-1]["applied_at"]
+    assert applied_payload["report_follow_up_thread"][-1]["applied_via"] == "storyboard_update"
+    assert applied_payload["report_follow_up_thread"][-1]["edit_proposal"]["state"] == "ready"
+    assert applied_payload["report_generation_run"]["status"] == "running"
+
+
+def test_report_follow_up_returns_blocked_reason_when_visual_target_cannot_be_resolved() -> None:
+    client = TestClient(app)
+    session_id = _build_generated_demo_report_session(client)
+
+    actionable = client.post(
+        f"/api/sessions/{session_id}/report-follow-up",
+        json={"question": "Change the visual for section 9 to a butterfly chart."},
+    )
+    actionable.raise_for_status()
+    payload = actionable.json()
+    proposal = payload["latest_turn"]["edit_proposal"]
+
+    assert payload["latest_turn"]["outcome"] == "actionable_report_edit"
+    assert proposal["intent"] == "change_visual"
+    assert proposal["state"] == "blocked"
+    assert proposal["blocked_request_reason"]
+    assert "Reference the section" in proposal["blocked_request_reason"]
+
+
+def test_healthcare_semantic_model_exposes_benchmark_policies_and_aliases() -> None:
+    loaded = profiling.load_dataset(sample_dataset_path("healthcare_showcase_1000.xlsx"))
+    profile = profiling.build_profile("hc-session", loaded)
+    semantic_model = semantic.build_semantic_model(profile, loaded.dataframe)
+
+    assert semantic_model.benchmark_policies
+    assert any(policy.metric_key == "avg_time_to_provider" and policy.status == "available" for policy in semantic_model.benchmark_policies)
+    assert "avg_time_to_provider" in semantic_model.concept_aliases
+    assert any("healthcare-first" in note.lower() for note in semantic_model.supportability_notes)
+
+
+def test_report_follow_up_blocks_traffic_light_when_section_is_not_scalar() -> None:
+    client = TestClient(app)
+    session_id = _build_generated_demo_report_session(client)
+    store = SessionStore(get_settings())
+    snapshot = store.get_snapshot(session_id)
+    storyboard = snapshot.report_storyboard
+    contract = snapshot.report_contract
+    semantic_model = snapshot.semantic_model
+    profile = snapshot.profile
+
+    assert storyboard is not None
+    assert contract is not None
+    assert semantic_model is not None
+    assert profile is not None
+
+    second_block = storyboard.blocks[0].model_copy(
+        update={
+            "block_id": "queue-pressure",
+            "title": "Queue pressure",
+            "question_answered": "Which queues are carrying the highest incident volume?",
+            "grouping_dimension": "queue",
+            "recommended_visual": "horizontal_bar",
+            "selection_reason": "A ranked queue comparison produces a non-scalar section for follow-up edit coverage.",
+            "status": "confirmed",
+        }
+    )
+    next_storyboard = storyboard.model_copy(update={"blocks": [*storyboard.blocks, second_block]})
+    next_contract = contract.model_copy(update={"analysis_blocks": next_storyboard.blocks})
+    next_plan = report_planning.build_report_plan(
+        session_id=session_id,
+        profile=profile,
+        semantic_model=semantic_model,
+        report_storyboard=next_storyboard,
+        report_contract=next_contract,
+        intent_brief=snapshot.intent_brief,
+    )
+    next_computed = report_compute.build_computed_report_data(
+        next_plan,
+        semantic_model,
+        store._load_cleaned_dataframe(session_id),
+    )
+    next_snapshot = snapshot.model_copy(
+        update={
+            "report_storyboard": next_storyboard,
+            "report_contract": next_contract,
+            "report_plan": next_plan,
+            "computed_report_data": next_computed,
+        }
+    )
+
+    latest_turn = report_follow_up_service.answer_follow_up(
+        session_id=session_id,
+        question="Make section 2 a traffic light.",
+        snapshot=next_snapshot,
+        profile=profile,
+        semantic_model=semantic_model,
+        dataframe_loader=lambda: store._load_cleaned_dataframe(session_id),
+        contract_request_builder=lambda prompt, follow_up_answers=None: store._build_report_contract_request(
+            session_id,
+            prompt=prompt,
+            follow_up_answers=follow_up_answers,
+        ),
+    )
+    proposal = latest_turn.edit_proposal
+
+    assert latest_turn.intent_lane == "edit_presentation"
+    assert latest_turn.truth_source == "computed_report"
+    assert proposal is not None
+    assert proposal.intent == "change_visual"
+    assert proposal.state == "blocked"
+    assert proposal.blocked_request_reason
+    assert "scalar KPI" in proposal.blocked_request_reason or "threshold" in proposal.blocked_request_reason
+
+
+def test_report_follow_up_can_return_bounded_dataset_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = TestClient(app)
+    session_id = _build_generated_demo_report_session(client)
+
+    monkeypatch.setattr(
+        report_follow_up_service,
+        "_bounded_dataset_packet",
+        lambda **_: report_follow_up_service.FollowUpAnswerPacket(
+            question="How many incidents are in each queue right now?",
+            outcome="answered_from_dataset",
+            source_classification="dataset_query",
+            intent_lane="analyze",
+            scope="current_cleaned_dataset",
+            persistence="answer_only",
+            truth_source="bounded_dataset_query",
+            why_this_path="The ask can be answered from the cleaned dataset without mutating the report.",
+            material_change_level="none",
+            report_change_consequence="no_report_change",
+            report_mode="operational",
+            operator_question="Monitor SLA risk and incident backlog for leadership this week.",
+            story_title="Incident count by queue",
+            answer_scope="Answer from a bounded queue-level dataset query only.",
+            summary_points=["Queue volume differs materially across the active queues."],
+            key_facts=["Queue A carries the highest incident count."],
+            caveats=["This follow-up does not change the saved report."],
+            evidence=[],
+        ),
+    )
+
+    dataset_answer = client.post(
+        f"/api/sessions/{session_id}/report-follow-up",
+        json={"question": "How many incidents are in each queue right now?"},
+    )
+    dataset_answer.raise_for_status()
+    dataset_payload = dataset_answer.json()
+    assert dataset_payload["latest_turn"]["outcome"] == "answered_from_dataset"
+    assert dataset_payload["latest_turn"]["intent_lane"] == "analyze"
+    assert dataset_payload["latest_turn"]["used_dataset_query"] is True
+    assert any(item["action"] == "new_section" for item in dataset_payload["latest_turn"]["suggested_actions"])
+    assert any(item["action"] == "report_revision" for item in dataset_payload["latest_turn"]["suggested_actions"])
+
+
+def test_visual_registry_preserves_curated_and_advanced_visual_pools() -> None:
+    selection = report_visual_registry.resolve_visual_selection(
+        preferred_kind="horizontal_bar",
+        proposed_candidates=None,
+        question="Compare day shift versus night shift average wait time by department.",
+        metric_kind="derived",
+        primary_measure="avg_time_to_provider",
+        comparison_measure="avg_time_to_triage",
+        grouping_dimension="department",
+        time_field=None,
+        breakout_dimension=None,
+        top_n=8,
+    )
+
+    assert selection.selected_kind in {"grouped_bar_chart", "horizontal_bar", "dumbbell_chart"}
+    assert selection.curated_candidates
+    assert selection.advanced_candidates
+    assert any(candidate.kind == "butterfly_chart" for candidate in [*selection.curated_candidates, *selection.advanced_candidates])
+    assert all(candidate.tier == "curated" for candidate in selection.curated_candidates)
+    assert all(candidate.tier == "advanced" for candidate in selection.advanced_candidates)
+
+
+def test_visual_registry_blocks_butterfly_without_paired_comparison() -> None:
+    valid, resolved_kind, notes = report_visual_registry.validate_visual_kind(
+        "butterfly_chart",
+        question="Show average time to provider by department.",
+        metric_kind="derived",
+        primary_measure="avg_time_to_provider",
+        comparison_measure=None,
+        grouping_dimension="department",
+        time_field=None,
+        breakout_dimension=None,
+    )
+
+    assert valid is False
+    assert resolved_kind == "butterfly_chart"
+    assert any("two comparable series" in note for note in notes)
+
+
+def test_report_follow_up_thread_persists_and_clears_on_report_shape_changes() -> None:
+    client = TestClient(app)
+    session_id = _build_generated_demo_report_session(client)
+
+    follow_up = client.post(
+        f"/api/sessions/{session_id}/report-follow-up",
+        json={"question": "What is the main takeaway from this report?"},
+    )
+    follow_up.raise_for_status()
+    assert len(follow_up.json()["thread"]) == 1
+
+    follow_up_get = client.get(f"/api/sessions/{session_id}/report-follow-up")
+    follow_up_get.raise_for_status()
+    assert len(follow_up_get.json()["thread"]) == 1
+
+    wording_refine = client.post(
+        f"/api/sessions/{session_id}/refine",
+        json={"instruction": "Tighten the executive summary wording.", "scope": "summary"},
+    )
+    wording_refine.raise_for_status()
+    assert len(wording_refine.json()["report_follow_up_thread"]) == 1
+
+    adjust_response = client.post(
+        f"/api/sessions/{session_id}/report-adjust",
+        json={"story_title": "Queue backlog review"},
+    )
+    adjust_response.raise_for_status()
+    assert adjust_response.json()["report_follow_up_thread"] == []
 
 
 def test_launcher_runtime_from_env_reads_module_selection(monkeypatch) -> None:
@@ -1830,3 +2183,186 @@ def test_report_compute_emits_box_plot_visual_payload() -> None:
     assert box_plot.x_key == "label"
     assert box_plot.y_keys == ["min", "q1", "median", "q3", "max"]
     assert len(box_plot.rows) == 1
+
+
+def test_healthcare_showcase_wait_time_question_builds_chart_capable_report() -> None:
+    loaded = profiling.load_dataset(sample_dataset_path("healthcare_showcase_1000.xlsx"))
+    profile = profiling.build_profile("showcase-wait-session", loaded).model_copy(
+        update={
+            "resolved_domain": "healthcare",
+            "resolved_entity": "healthcare_encounter",
+            "domain_resolution_summary": "Auto lens resolved this workbook to healthcare encounter because encounter timing, facility, complaint, and payer fields are present.",
+            "domain_resolution_confidence": "high",
+            "domain_resolution_reasons": ["Encounter timing and encounter context fields matched the healthcare lens."],
+        }
+    )
+    semantic_model = semantic.build_semantic_model(profile, loaded.dataframe)
+    request = report_contract_planner_service.ReportContractPlannerRequest(
+        session_id="showcase-wait-session",
+        dataset_name="healthcare_showcase_1000.xlsx",
+        preferred_domain="healthcare",
+        resolved_domain="healthcare",
+        resolved_entity="healthcare_encounter",
+        domain_resolution_summary=profile.domain_resolution_summary,
+        domain_resolution_confidence=profile.domain_resolution_confidence,
+        domain_resolution_reasons=list(profile.domain_resolution_reasons),
+        auto_lens_applied=True,
+        extract_family="encounter_clinical_summary",
+        row_meaning="one row per encounter",
+        entity_name=semantic_model.entity_name,
+        grain=semantic_model.grain,
+        working_layer_summary=["One row per encounter in the cleaned working layer."],
+        residual_risk_summary=[],
+        safe_fields=[field.name for field in [*semantic_model.dimensions, *semantic_model.measures, *semantic_model.time_fields]],
+        restricted_fields=[],
+        protected_fields=["patient_id", "mrn"],
+        candidate_measures=[report_contract_planner_service.ROW_COUNT_MEASURE, *[field.name for field in semantic_model.measures]],
+        candidate_dimensions=[field.name for field in semantic_model.dimensions],
+        candidate_time_fields=[field.name for field in semantic_model.time_fields],
+        kpi_candidates=list(semantic_model.kpi_candidates),
+        derived_metrics=list(semantic_model.derived_metrics),
+        supported_archetypes=["Executive Summary", "Comparison Report", "Trend Analysis", "Operational Monitoring View"],
+        prompt="Which facilities and shifts are driving the longest time-to-provider delays?",
+    )
+
+    draft = FixtureReportContractPlanner().draft_report_contract(request)
+    contract = report_contract_planner_service.build_report_contract(request=request, draft=draft)
+    plan = report_planning.build_report_plan(
+        session_id="showcase-wait-session",
+        profile=profile,
+        semantic_model=semantic_model,
+        report_contract=contract,
+        methodology_summary=None,
+    )
+    computed = report_compute.build_computed_report_data(plan, semantic_model, loaded.dataframe)
+
+    assert contract.primary_metric_kind == "derived"
+    assert contract.primary_metric_id == "avg_time_to_provider"
+    assert any(metric.metric_id == "avg_time_to_provider" for section in computed.sections for metric in section.metrics)
+    assert any(
+        visual.kind in {"horizontal_bar", "grouped_bar_chart", "heatmap_table", "box_plot", "lollipop_chart"}
+        and visual.validation_status == "validated"
+        for visual in computed.visuals
+    )
+
+
+def test_healthcare_showcase_revenue_burden_question_avoids_record_count_primary() -> None:
+    loaded = profiling.load_dataset(sample_dataset_path("healthcare_showcase_1000.xlsx"))
+    profile = profiling.build_profile("showcase-revenue-session", loaded).model_copy(
+        update={
+            "resolved_domain": "healthcare",
+            "resolved_entity": "healthcare_encounter",
+            "domain_resolution_summary": "Auto lens resolved this workbook to healthcare encounter because encounter timing, payer, charge, and claim fields are present.",
+            "domain_resolution_confidence": "high",
+            "domain_resolution_reasons": ["Encounter timing and healthcare revenue-cycle fields matched the healthcare lens."],
+        }
+    )
+    semantic_model = semantic.build_semantic_model(profile, loaded.dataframe)
+    request = report_contract_planner_service.ReportContractPlannerRequest(
+        session_id="showcase-revenue-session",
+        dataset_name="healthcare_showcase_1000.xlsx",
+        preferred_domain="healthcare",
+        resolved_domain="healthcare",
+        resolved_entity="healthcare_encounter",
+        domain_resolution_summary=profile.domain_resolution_summary,
+        domain_resolution_confidence=profile.domain_resolution_confidence,
+        domain_resolution_reasons=list(profile.domain_resolution_reasons),
+        auto_lens_applied=True,
+        extract_family="encounter_clinical_summary",
+        row_meaning="one row per encounter",
+        entity_name=semantic_model.entity_name,
+        grain=semantic_model.grain,
+        working_layer_summary=["One row per encounter in the cleaned working layer."],
+        residual_risk_summary=[],
+        safe_fields=[field.name for field in [*semantic_model.dimensions, *semantic_model.measures, *semantic_model.time_fields]],
+        restricted_fields=[],
+        protected_fields=["patient_id", "mrn"],
+        candidate_measures=[report_contract_planner_service.ROW_COUNT_MEASURE, *[field.name for field in semantic_model.measures]],
+        candidate_dimensions=[field.name for field in semantic_model.dimensions],
+        candidate_time_fields=[field.name for field in semantic_model.time_fields],
+        kpi_candidates=list(semantic_model.kpi_candidates),
+        derived_metrics=list(semantic_model.derived_metrics),
+        supported_archetypes=["Executive Summary", "Comparison Report", "Trend Analysis", "Diagnostic / Outlier Report"],
+        prompt="Which payer-plan combinations are driving the largest balance and denial burden?",
+    )
+
+    draft = FixtureReportContractPlanner().draft_report_contract(request)
+    contract = report_contract_planner_service.build_report_contract(request=request, draft=draft)
+    plan = report_planning.build_report_plan(
+        session_id="showcase-revenue-session",
+        profile=profile,
+        semantic_model=semantic_model,
+        report_contract=contract,
+        methodology_summary=None,
+    )
+    computed = report_compute.build_computed_report_data(plan, semantic_model, loaded.dataframe)
+
+    assert contract.status in {"draft", "needs_input", "confirmed"}
+    assert contract.primary_measure != "record_count"
+    assert computed.visuals
+    assert any(
+        visual.kind in {"waterfall_chart", "grouped_bar_chart", "horizontal_bar", "treemap", "heatmap_table", "matrix_table"}
+        and visual.validation_status == "validated"
+        for visual in computed.visuals
+    )
+
+
+def test_healthcare_showcase_complaint_mix_question_prefers_record_count() -> None:
+    loaded = profiling.load_dataset(sample_dataset_path("healthcare_showcase_1000.xlsx"))
+    profile = profiling.build_profile("showcase-complaint-session", loaded).model_copy(
+        update={
+            "resolved_domain": "healthcare",
+            "resolved_entity": "healthcare_encounter",
+            "domain_resolution_summary": "Auto lens resolved this workbook to healthcare encounter because encounter timing, complaint, and disposition fields are present.",
+            "domain_resolution_confidence": "high",
+            "domain_resolution_reasons": ["Encounter timing and complaint-to-disposition fields matched the healthcare lens."],
+        }
+    )
+    semantic_model = semantic.build_semantic_model(profile, loaded.dataframe)
+    request = report_contract_planner_service.ReportContractPlannerRequest(
+        session_id="showcase-complaint-session",
+        dataset_name="healthcare_showcase_1000.xlsx",
+        preferred_domain="healthcare",
+        resolved_domain="healthcare",
+        resolved_entity="healthcare_encounter",
+        domain_resolution_summary=profile.domain_resolution_summary,
+        domain_resolution_confidence=profile.domain_resolution_confidence,
+        domain_resolution_reasons=list(profile.domain_resolution_reasons),
+        auto_lens_applied=True,
+        extract_family="encounter_clinical_summary",
+        row_meaning="one row per encounter",
+        entity_name=semantic_model.entity_name,
+        grain=semantic_model.grain,
+        working_layer_summary=["One row per encounter in the cleaned working layer."],
+        residual_risk_summary=[],
+        safe_fields=[field.name for field in [*semantic_model.dimensions, *semantic_model.measures, *semantic_model.time_fields]],
+        restricted_fields=[],
+        protected_fields=["patient_id", "mrn"],
+        candidate_measures=[report_contract_planner_service.ROW_COUNT_MEASURE, *[field.name for field in semantic_model.measures]],
+        candidate_dimensions=[field.name for field in semantic_model.dimensions],
+        candidate_time_fields=[field.name for field in semantic_model.time_fields],
+        kpi_candidates=list(semantic_model.kpi_candidates),
+        derived_metrics=list(semantic_model.derived_metrics),
+        supported_archetypes=["Executive Summary", "Comparison Report", "Trend Analysis", "Operational Monitoring View"],
+        prompt="Which chief complaint groups drive the most encounters, and what dispositions follow each group?",
+    )
+
+    draft = FixtureReportContractPlanner().draft_report_contract(request)
+    contract = report_contract_planner_service.build_report_contract(request=request, draft=draft)
+    plan = report_planning.build_report_plan(
+        session_id="showcase-complaint-session",
+        profile=profile,
+        semantic_model=semantic_model,
+        report_contract=contract,
+        methodology_summary=None,
+    )
+    computed = report_compute.build_computed_report_data(plan, semantic_model, loaded.dataframe)
+
+    assert contract.primary_measure == "record_count"
+    assert contract.primary_metric_kind == "raw"
+    assert computed.visuals
+    assert any(
+        visual.kind in {"stacked_bar_chart", "percent_stacked_bar", "grouped_bar_chart", "heatmap_table", "matrix_table", "horizontal_bar"}
+        and visual.validation_status == "validated"
+        for visual in computed.visuals
+    )

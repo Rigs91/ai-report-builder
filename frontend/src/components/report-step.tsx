@@ -32,9 +32,10 @@ import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { InfoHint } from "./ui/info-hint";
 import { ReportVisualSurface } from "./report-visual-surface";
+import { ReportFollowUpPanel } from "./report-follow-up-panel";
 
 type RecordRow = Record<string, unknown>;
-type ReportView = "report" | "adjust" | "trust";
+type ReportView = "report" | "adjust" | "ask" | "trust";
 type ReportMode = "executive" | "operational" | "analyst";
 type StoryboardAggregation = NonNullable<StoryboardBlock["preferred_aggregation"]>;
 type RecommendedVisual = StoryboardBlock["recommended_visual"];
@@ -88,6 +89,7 @@ const VISUAL_OPTIONS: RecommendedVisual[] = [
   "lollipop_chart",
   "dot_plot",
   "dumbbell_chart",
+  "butterfly_chart",
   "line_chart",
   "multi_line_chart",
   "area_chart",
@@ -189,11 +191,25 @@ function buildModeSummaryItems(reportBrief: SessionSnapshot["report_brief"] | nu
   return Array.from(new Set(narrativeItems.filter((item): item is string => Boolean(item)))).slice(0, 4);
 }
 
-interface ReportStepProps {
+function dedupeVisualKinds(kinds: Array<string | null | undefined>, current?: string | null) {
+  const normalizedCurrent = String(current ?? "").trim();
+  const ordered: string[] = [];
+  kinds.forEach((kind) => {
+    const normalized = String(kind ?? "").trim();
+    if (!normalized || normalized === normalizedCurrent || ordered.includes(normalized)) {
+      return;
+    }
+    ordered.push(normalized);
+  });
+  return ordered;
+}
+
+export interface ReportStepProps {
   snapshot?: SessionSnapshot | null;
   isBusy: boolean;
   busyState: string | null;
   isActive: boolean;
+  preferredView?: ReportView;
   moduleIssue?: ModuleIssue | null;
   reportGenerationMessage?: string | null;
   reportGenerationMonitor?: ReportGenerationMonitor | null;
@@ -204,6 +220,13 @@ interface ReportStepProps {
   onExportPdf: () => Promise<void>;
   onRunEvaluation: () => Promise<void>;
   onRerunReportQc: () => Promise<void>;
+  followUpStarterPrompts?: string[];
+  isFollowUpBusy?: boolean;
+  onSubmitReportFollowUp?: (question: string) => Promise<void>;
+  onApplyReportFollowUpChange?: (turnId: string, choiceId?: string) => Promise<void>;
+  onPromoteFollowUpToRevision?: (prompt: string) => Promise<void>;
+  onPromoteFollowUpToNewQuestion?: (prompt: string) => void;
+  onOpenClassicAdjustments?: () => void;
 }
 
 export function ReportStep(props: ReportStepProps) {
@@ -221,6 +244,7 @@ function ReportStepBody({
   isBusy,
   busyState,
   isActive,
+  preferredView,
   moduleIssue,
   reportGenerationMessage,
   reportGenerationMonitor,
@@ -231,6 +255,13 @@ function ReportStepBody({
   onExportPdf,
   onRunEvaluation,
   onRerunReportQc,
+  followUpStarterPrompts = [],
+  isFollowUpBusy = false,
+  onSubmitReportFollowUp,
+  onApplyReportFollowUpChange,
+  onPromoteFollowUpToRevision,
+  onPromoteFollowUpToNewQuestion,
+  onOpenClassicAdjustments,
 }: ReportStepProps) {
   const reportPlan = snapshot?.report_plan ?? null;
   const computedReport = snapshot?.computed_report_data ?? null;
@@ -243,14 +274,17 @@ function ReportStepBody({
   const methodology = snapshot?.methodology ?? null;
   const exportArtifacts = renderedReport?.export_artifacts ?? [];
   const hasReport = Boolean(reportPlan && computedReport && renderedReport);
+  const reportIssue = moduleIssue?.scope === "report" ? moduleIssue : null;
+  const canShowTrustCanvas = Boolean(
+    reportQualityCheck || methodology || exportArtifacts.length > 0 || reportIssue || reportGenerationRun,
+  );
   const canGenerate = Boolean(snapshot?.cleaned_dataset && reportContract?.status === "confirmed");
   const isGenerating =
     busyState === "generating_report" ||
     busyState === "adjusting_report" ||
     reportGenerationRun?.status === "running";
   const exportBlocked = Boolean(reportQualityCheck?.export_blocked || (hasReport && !renderedReport?.export_ready));
-  const reportIssue = moduleIssue?.scope === "report" ? moduleIssue : null;
-  const [activeView, setActiveView] = useState<ReportView>("report");
+  const [activeView, setActiveView] = useState<ReportView>(preferredView ?? "report");
   const [instruction, setInstruction] = useState("Tighten the wording for leadership and keep the evidence concise.");
   const [scope, setScope] = useState<RefinementScope>("summary");
   const [storyTitle, setStoryTitle] = useState(reportStoryboard?.story_title ?? reportPlan?.story_title ?? "");
@@ -265,7 +299,7 @@ function ReportStepBody({
   const dimensions = snapshot?.semantic_model?.dimensions?.map((field) => field.name) ?? [];
   const timeFields = snapshot?.semantic_model?.time_fields?.map((field) => field.name) ?? [];
 
-  const visibleView = reportIssue ? "report" : activeView;
+  const visibleView = reportIssue && !hasReport ? "trust" : activeView;
 
   return (
     <Card className={`space-y-6 p-7 transition duration-300 ${isActive ? "border-accent/60 shadow-[0_28px_60px_rgba(30,106,100,0.14)]" : ""}`}>
@@ -345,7 +379,7 @@ function ReportStepBody({
             />
           ) : null}
 
-          {!hasReport ? (
+          {!hasReport && !canShowTrustCanvas ? (
             <EmptyState
               title="Report ready to compile"
               copy="The storyboard is confirmed. Generate the report to compile the deterministic plan, compute the section data, render the report draft, and attach the QC verdict."
@@ -368,6 +402,13 @@ function ReportStepBody({
                   testId="report-view-adjust"
                 />
                 <TabButton
+                  active={visibleView === "ask"}
+                  onClick={() => setActiveView("ask")}
+                  label="Ask / Explore"
+                  detail="Ask grounded follow-up questions from the current report or a bounded dataset query."
+                  testId="report-view-follow-up"
+                />
+                <TabButton
                   active={visibleView === "trust"}
                   onClick={() => setActiveView("trust")}
                   label="Trust"
@@ -376,23 +417,32 @@ function ReportStepBody({
                 />
               </div>
 
-              {visibleView === "report" ? (
-                <ReportSurface
-                  reportPlan={reportPlan}
-                  computedReport={computedReport}
-                  renderedReport={renderedReport}
-                  reportBrief={reportBrief}
-                  reportQualityCheck={reportQualityCheck}
-                  reportMode={reportMode}
-                  openEvidenceSections={openEvidenceSections}
-                  onToggleEvidence={(sectionId) =>
-                    setOpenEvidenceSections((current) => ({
-                      ...current,
-                      [sectionId]: !current[sectionId],
-                    }))
-                  }
-                />
-              ) : null}
+              {visibleView === "report"
+                ? hasReport
+                  ? (
+                    <ReportSurface
+                      reportPlan={reportPlan}
+                      computedReport={computedReport}
+                      renderedReport={renderedReport}
+                      reportBrief={reportBrief}
+                      reportQualityCheck={reportQualityCheck}
+                      reportMode={reportMode}
+                      openEvidenceSections={openEvidenceSections}
+                      onToggleEvidence={(sectionId) =>
+                        setOpenEvidenceSections((current) => ({
+                          ...current,
+                          [sectionId]: !current[sectionId],
+                        }))
+                      }
+                    />
+                  )
+                  : (
+                    <EmptyState
+                      title="No completed report draft is available"
+                      copy="Trust and QC details are still available while the report is blocked or incomplete."
+                    />
+                  )
+                : null}
 
               {visibleView === "adjust" ? (
                 <div className="space-y-4">
@@ -431,7 +481,21 @@ function ReportStepBody({
                 </div>
               ) : null}
 
-              {visibleView === "trust" ? (
+              {visibleView === "ask" ? (
+                <ReportFollowUpPanel
+                  thread={snapshot?.report_follow_up_thread ?? []}
+                  starterPrompts={followUpStarterPrompts}
+                  isBusy={isFollowUpBusy}
+                  hasReport={hasReport}
+                  onSubmit={async (question) => onSubmitReportFollowUp?.(question)}
+                  onApplyChange={async (turnId, choiceId) => onApplyReportFollowUpChange?.(turnId, choiceId)}
+                  onPromoteToRevision={async (prompt) => onPromoteFollowUpToRevision?.(prompt)}
+                  onPromoteToNewQuestion={(prompt) => onPromoteFollowUpToNewQuestion?.(prompt)}
+                  onOpenAdjust={() => onOpenClassicAdjustments?.()}
+                />
+              ) : null}
+
+              {visibleView === "trust" && canShowTrustCanvas ? (
                 <TrustCanvas
                   snapshot={snapshot}
                   reportQualityCheck={reportQualityCheck}
@@ -479,7 +543,7 @@ function TabButton({
   );
 }
 
-function IssueCard({ title, hint, details }: { title: string; hint: string; details: string[] }) {
+export function IssueCard({ title, hint, details }: { title: string; hint: string; details: string[] }) {
   return (
     <div className="rounded-[24px] border border-amber-200 bg-amber-50 px-5 py-4">
       <div className="flex items-start gap-3">
@@ -500,7 +564,7 @@ function IssueCard({ title, hint, details }: { title: string; hint: string; deta
   );
 }
 
-function GenerationBanner({
+export function GenerationBanner({
   run,
   message,
   monitor,
@@ -724,6 +788,42 @@ function StructureEditor({
         {blocks.map((block, index) => (
           <div key={block.block_id} className="rounded-[20px] border border-line bg-surface p-4">
             <div className="flex items-center gap-2"><p className="text-sm font-semibold text-foreground">{block.title}</p><Badge tone="neutral">{block.recommended_visual}</Badge></div>
+            {(() => {
+              const curatedKinds = dedupeVisualKinds(
+                [
+                  ...(block.curated_validated_visuals?.map((candidate) => candidate.kind) ?? []),
+                  ...(block.visual_candidates?.map((candidate) => candidate.kind) ?? []),
+                ],
+                block.recommended_visual,
+              );
+              const advancedKinds = dedupeVisualKinds(
+                block.advanced_validated_visuals?.map((candidate) => candidate.kind) ?? [],
+                block.recommended_visual,
+              );
+              if (curatedKinds.length === 0 && advancedKinds.length === 0) {
+                return null;
+              }
+              return (
+                <div className="mt-3 space-y-2">
+                  {curatedKinds.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs uppercase tracking-[0.14em] text-muted">Curated</span>
+                      {curatedKinds.slice(0, 6).map((kind) => (
+                        <Badge key={`${block.block_id}-curated-${kind}`} tone="neutral">{sentenceCase(kind)}</Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                  {advancedKinds.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-xs uppercase tracking-[0.14em] text-muted">Advanced</span>
+                      {advancedKinds.slice(0, 8).map((kind) => (
+                        <Badge key={`${block.block_id}-advanced-${kind}`} tone="accent">{sentenceCase(kind)}</Badge>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })()}
             <div className="mt-3 grid gap-3 md:grid-cols-2">
               <FieldArea label="Section title" info="Update the section title without changing the metric logic."><input value={block.title} onChange={(event) => onBlocksChange(blocks.map((item, itemIndex) => itemIndex === index ? { ...item, title: event.target.value } : item))} className="w-full rounded-[16px] border border-line bg-white px-3 py-2 text-sm leading-6 text-foreground outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20" /></FieldArea>
               <FieldArea label="Question answered" info="This should describe the answer this section gives the user."><input value={block.question_answered} onChange={(event) => onBlocksChange(blocks.map((item, itemIndex) => itemIndex === index ? { ...item, question_answered: event.target.value } : item))} className="w-full rounded-[16px] border border-line bg-white px-3 py-2 text-sm leading-6 text-foreground outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20" /></FieldArea>
@@ -828,7 +928,7 @@ function WordingControls({
   );
 }
 
-function ReportSurface({
+export function ReportSurface({
   reportPlan,
   computedReport,
   renderedReport,
@@ -960,7 +1060,8 @@ function ReportSurface({
               <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
                 <div className="space-y-3">
                   <div className="flex items-center gap-2">
-            <p className="text-lg font-semibold text-foreground">{section.title}</p>
+                    <Badge tone="neutral">{`Section ${index + 1}`}</Badge>
+                    <p className="text-lg font-semibold text-foreground">{section.title}</p>
                     <Badge tone="neutral">{section.section_type}</Badge>
                   </div>
                   <p className="text-sm leading-6 text-muted">{section.question_answered ?? "Section question pending."}</p>
@@ -1043,7 +1144,7 @@ function QcBadge({ reportQualityCheck }: { reportQualityCheck: SessionSnapshot["
   return <Badge tone="warning">QC blocked</Badge>;
 }
 
-function TrustCanvas({
+export function TrustCanvas({
   snapshot,
   reportQualityCheck,
   exportArtifacts,
@@ -1060,6 +1161,13 @@ function TrustCanvas({
 }) {
   const computedSections = snapshot?.computed_report_data?.sections ?? [];
   const caveats = Array.from(new Set([...(snapshot?.computed_report_data?.caveats ?? []), ...(methodology?.caveats ?? [])]));
+  const followUpChangeNotes = (snapshot?.report_follow_up_thread ?? [])
+    .filter((turn) => Boolean(turn.applied_at))
+    .map((turn) => {
+      const appliedVia = turn.applied_via ? sentenceCase(turn.applied_via.replace(/_/g, " ")) : "Applied";
+      const appliedSummary = turn.applied_summary?.[0] ?? turn.edit_proposal?.summary ?? turn.question;
+      return `${appliedVia}: ${appliedSummary}`;
+    });
   const runtimeModuleItems = (["module2", "module3", "module4"] as const).flatMap((moduleKey) => {
     const effectiveProvider = methodology?.module_provider_map?.[moduleKey];
     if (!effectiveProvider) {
@@ -1160,6 +1268,7 @@ function TrustCanvas({
             icon={<FileDown className="h-4 w-4 text-accent" />}
             items={[
               ...exportArtifacts.map((artifact) => `${artifact.format.toUpperCase()} - ${artifact.file_name} - ${formatFileSize(artifact.size_bytes)}`),
+              ...followUpChangeNotes,
               ...caveats,
               ...(methodology?.report_qc_summary ?? []),
             ]}
@@ -1247,7 +1356,7 @@ function InfoCard({ title, icon, items, emptyLabel }: { title: string; icon: Rea
   );
 }
 
-function EmptyState({ title, copy }: { title: string; copy: string }) {
+export function EmptyState({ title, copy }: { title: string; copy: string }) {
   return <div className="rounded-[22px] border border-dashed border-line-strong bg-surface px-5 py-6"><div className="flex items-center gap-2 text-foreground"><FileText className="h-5 w-5 text-accent" /><p className="text-sm font-semibold">{title}</p></div><p className="mt-3 text-sm leading-7 text-muted">{copy}</p></div>;
 }
 

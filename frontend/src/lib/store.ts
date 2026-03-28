@@ -3,9 +3,11 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-import type { IntentBrief, RepairActionDecision, ReportContract, SessionSnapshot } from "./types";
+import type { AppViewMode, IntentBrief, RepairActionDecision, ReportContract, SessionSnapshot } from "./types";
 
 interface ReportStoreState {
+  appViewMode: AppViewMode;
+  workflowStep: "upload" | "repair" | "contract" | "report";
   sessionId: string | null;
   snapshot: SessionSnapshot | null;
   intentBrief: IntentBrief | null;
@@ -13,6 +15,8 @@ interface ReportStoreState {
   intentPrompt: string;
   repairDecisions: Record<string, RepairActionDecision>;
   error: string | null;
+  setAppViewMode: (appViewMode: AppViewMode) => void;
+  setWorkflowStep: (workflowStep: "upload" | "repair" | "contract" | "report") => void;
   setSessionId: (sessionId: string | null) => void;
   setSnapshot: (snapshot: SessionSnapshot | null) => void;
   setIntentBrief: (intentBrief: IntentBrief | null) => void;
@@ -31,6 +35,8 @@ interface ReportStoreState {
 export const useReportStore = create<ReportStoreState>()(
   persist(
     (set) => ({
+      appViewMode: "guided",
+      workflowStep: "upload",
       sessionId: null,
       snapshot: null,
       intentBrief: null,
@@ -38,6 +44,9 @@ export const useReportStore = create<ReportStoreState>()(
       intentPrompt: "",
       repairDecisions: {},
       error: null,
+      setAppViewMode: (appViewMode) => set({ appViewMode }),
+      setWorkflowStep: (workflowStep) =>
+        set((state) => (state.workflowStep === workflowStep ? state : { workflowStep })),
       setSessionId: (sessionId) => set({ sessionId }),
       setSnapshot: (snapshot) => set({ snapshot }),
       setIntentBrief: (intentBrief) => set({ intentBrief }),
@@ -51,6 +60,7 @@ export const useReportStore = create<ReportStoreState>()(
       setError: (error) => set({ error }),
       resetForNewUpload: () =>
         set({
+          workflowStep: "upload",
           snapshot: null,
           intentBrief: null,
           reportContract: null,
@@ -60,6 +70,7 @@ export const useReportStore = create<ReportStoreState>()(
         }),
       reset: () =>
         set({
+          workflowStep: "upload",
           sessionId: null,
           snapshot: null,
           intentBrief: null,
@@ -73,6 +84,8 @@ export const useReportStore = create<ReportStoreState>()(
       name: "ai-first-report-builder-session",
       skipHydration: true,
       partialize: (state) => ({
+        appViewMode: state.appViewMode,
+        workflowStep: state.workflowStep,
         sessionId: state.sessionId,
         intentPrompt: state.intentPrompt,
         intentBrief: state.intentBrief,

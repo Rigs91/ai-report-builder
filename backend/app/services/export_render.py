@@ -363,13 +363,106 @@ def _visual_html(visual: ComputedVisualData | None) -> str:
     if visual is None or not visual.rows:
         return "<p>No visual payload was generated.</p>"
 
-    if visual.kind == "line_chart":
+    kind = str(visual.kind or "")
+    if kind in {"line_chart", "multi_line_chart", "area_chart", "stacked_area_chart", "sparkline", "rolling_average_chart", "run_chart", "kpi_trend"}:
         return _line_chart_svg(visual)
-    if visual.kind == "bar_chart":
+    if kind in {"kpi_card", "multi_kpi_panel", "kpi_variance", "bullet_chart", "progress_bar", "traffic_light"}:
+        return _kpi_visual_svg(visual)
+    if kind == "butterfly_chart":
+        return _butterfly_chart_svg(visual)
+    if kind in {
+        "bar_chart",
+        "horizontal_bar",
+        "grouped_bar_chart",
+        "stacked_bar_chart",
+        "percent_stacked_bar",
+        "lollipop_chart",
+        "dot_plot",
+        "dumbbell_chart",
+        "ranked_table",
+    }:
         return _bar_chart_svg(visual)
-    if visual.kind == "table":
+    if kind in {"table", "standard_table", "matrix_table", "heatmap_table"}:
         return _table_html(visual)
     return "<p>Visual export for this chart type falls back to the supporting table.</p>"
+
+
+def _safe_number(value: object, default: float = 0.0) -> float:
+    try:
+        if value is None or value == "":
+            return default
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _kpi_visual_svg(visual: ComputedVisualData) -> str:
+    row = visual.rows[0] if visual.rows else None
+    if row is None:
+        return "<p>No KPI data was available.</p>"
+    actual_key = next((key for key in (visual.y_keys or []) if key in row), None)
+    if actual_key is None:
+        actual_key = next(
+            (
+                key
+                for key, value in row.items()
+                if key not in {"label", visual.target_key or "", visual.lower_bound_key or "", visual.upper_bound_key or ""}
+                and isinstance(value, (int, float))
+            ),
+            None,
+        )
+    if actual_key is None:
+        return "<p>No KPI data was available.</p>"
+
+    label = escape(str(row.get("label") or visual.title or actual_key))
+    actual = _safe_number(row.get(actual_key))
+    target = _safe_number(row.get(visual.target_key or "Target"), actual)
+    lower = _safe_number(row.get(visual.lower_bound_key or "Lower Bound"), min(actual, target))
+    upper = _safe_number(row.get(visual.upper_bound_key or "Upper Bound"), max(actual, target, 1.0))
+    minimum = min(lower, actual, target, 0.0)
+    maximum = max(upper, actual, target, 1.0)
+    denominator = maximum - minimum or 1.0
+    progress = max(0.0, min(1.0, (actual - minimum) / denominator))
+    target_progress = max(0.0, min(1.0, (target - minimum) / denominator))
+
+    if visual.kind == "traffic_light":
+        if actual <= lower:
+            active_index = 0
+        elif actual >= upper:
+            active_index = 2
+        else:
+            active_index = 1
+        tones = ["#c44f4f", "#d48a2f", "#2f8f62"]
+        circles = []
+        for index, tone in enumerate(tones):
+            circles.append(
+                f'<circle cx="{120 + index * 110}" cy="92" r="34" fill="{tone}" fill-opacity="{1.0 if index == active_index else 0.24}" stroke="{tone}" stroke-width="4" />'
+            )
+        return (
+            f'<svg viewBox="0 0 540 200" width="100%" height="200" role="img" aria-label="{escape(visual.title)}">'
+            f'<text x="24" y="34" font-size="14" font-weight="700" fill="#1f2c2c">{label}</text>'
+            f'<text x="24" y="62" font-size="30" font-weight="700" fill="#1f2c2c">{actual:.1f}</text>'
+            f'{"".join(circles)}'
+            f'<text x="24" y="156" font-size="12" fill="#647270">Lower bound: {lower:.1f}</text>'
+            f'<text x="190" y="156" font-size="12" fill="#647270">Target: {target:.1f}</text>'
+            f'<text x="326" y="156" font-size="12" fill="#647270">Upper bound: {upper:.1f}</text>'
+            f"</svg>"
+        )
+
+    bar_width = 420 * progress
+    target_x = 60 + 420 * target_progress
+    return (
+        f'<svg viewBox="0 0 540 200" width="100%" height="200" role="img" aria-label="{escape(visual.title)}">'
+        f'<text x="24" y="34" font-size="14" font-weight="700" fill="#1f2c2c">{label}</text>'
+        f'<text x="24" y="64" font-size="30" font-weight="700" fill="#1f2c2c">{actual:.1f}</text>'
+        '<rect x="60" y="100" width="420" height="18" rx="9" fill="#edf1f0" />'
+        f'<rect x="60" y="100" width="{bar_width:.2f}" height="18" rx="9" fill="#1e6a64" />'
+        f'<line x1="{target_x:.2f}" y1="92" x2="{target_x:.2f}" y2="126" stroke="#9a5b2e" stroke-width="3" />'
+        f'<text x="60" y="154" font-size="12" fill="#647270">Lower bound: {lower:.1f}</text>'
+        f'<text x="224" y="154" font-size="12" fill="#647270">Target: {target:.1f}</text>'
+        f'<text x="360" y="154" font-size="12" fill="#647270">Upper bound: {upper:.1f}</text>'
+        f"</svg>"
+    )
 
 
 def _line_chart_svg(visual: ComputedVisualData) -> str:
@@ -436,5 +529,50 @@ def _bar_chart_svg(visual: ComputedVisualData) -> str:
             f'<text x="0" y="{top + 14}" font-size="11" fill="#647270">{labels[index]}</text>'
             f'<rect x="128" y="{top}" width="{bar_width:.1f}" height="20" rx="8" fill="#1e6a64" />'
             f'<text x="{ceil(138 + bar_width)}" y="{top + 14}" font-size="11" fill="#1f2c2c">{escape(f"{value:,.1f}")}</text>'
+        )
+    return f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="{escape(visual.title)}">{"".join(bars)}</svg>'
+
+
+def _butterfly_chart_svg(visual: ComputedVisualData) -> str:
+    if not visual.rows:
+        return "<p>No butterfly data was available.</p>"
+    x_key = visual.x_key or "label"
+    y_keys = [key for key in (visual.y_keys or []) if key in visual.rows[0]]
+    if len(y_keys) < 2:
+        fallback_keys = [
+            key
+            for key in visual.rows[0].keys()
+            if key not in {x_key, visual.series_key or "", "label"} and isinstance(visual.rows[0].get(key), (int, float))
+        ]
+        y_keys = fallback_keys[:2]
+    if len(y_keys) < 2:
+        return "<p>The butterfly chart payload is missing the paired numeric series required for export.</p>"
+
+    left_key, right_key = y_keys[:2]
+    rows = visual.rows[:6]
+    left_values = [abs(float(row.get(left_key, 0) or 0)) for row in rows]
+    right_values = [abs(float(row.get(right_key, 0) or 0)) for row in rows]
+    labels = [escape(str(row.get(x_key, ""))) for row in rows]
+    max_value = max([*left_values, *right_values, 1.0])
+    width = 640
+    row_height = 40
+    height = max(220, row_height * len(rows) + 70)
+    center_x = 340
+    bar_max_width = 180
+    bars = [
+        f'<text x="{center_x - 24}" y="20" text-anchor="end" font-size="11" fill="#647270">{escape(left_key.replace("_", " ").title())}</text>',
+        f'<text x="{center_x + 24}" y="20" font-size="11" fill="#647270">{escape(right_key.replace("_", " ").title())}</text>',
+        f'<line x1="{center_x}" y1="28" x2="{center_x}" y2="{height - 18}" stroke="#d5d8d8" stroke-width="1" />',
+    ]
+    for index, label in enumerate(labels):
+        top = 34 + index * row_height
+        left_width = bar_max_width * (left_values[index] / max_value if max_value else 0)
+        right_width = bar_max_width * (right_values[index] / max_value if max_value else 0)
+        bars.append(
+            f'<text x="0" y="{top + 14}" font-size="11" fill="#647270">{label}</text>'
+            f'<rect x="{center_x - left_width:.1f}" y="{top}" width="{left_width:.1f}" height="18" rx="8" fill="#b06a2d" />'
+            f'<rect x="{center_x}" y="{top}" width="{right_width:.1f}" height="18" rx="8" fill="#1e6a64" />'
+            f'<text x="{center_x - left_width - 8:.1f}" y="{top + 14}" text-anchor="end" font-size="11" fill="#1f2c2c">{escape(f"{left_values[index]:,.1f}")}</text>'
+            f'<text x="{center_x + right_width + 8:.1f}" y="{top + 14}" font-size="11" fill="#1f2c2c">{escape(f"{right_values[index]:,.1f}")}</text>'
         )
     return f'<svg viewBox="0 0 {width} {height}" width="100%" height="{height}" role="img" aria-label="{escape(visual.title)}">{"".join(bars)}</svg>'

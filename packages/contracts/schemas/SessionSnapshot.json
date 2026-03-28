@@ -1011,6 +1011,9 @@
           },
           "title": "Evidence Rows",
           "type": "array"
+        },
+        "action_capabilities": {
+          "$ref": "#/$defs/SectionActionCapabilities"
         }
       },
       "required": [
@@ -1044,6 +1047,7 @@
             "lollipop_chart",
             "dot_plot",
             "dumbbell_chart",
+            "butterfly_chart",
             "line_chart",
             "multi_line_chart",
             "area_chart",
@@ -1320,6 +1324,20 @@
             "$ref": "#/$defs/VisualChoiceCandidate"
           },
           "title": "Visual Candidates",
+          "type": "array"
+        },
+        "curated_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Curated Validated Visuals",
+          "type": "array"
+        },
+        "advanced_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Advanced Validated Visuals",
           "type": "array"
         },
         "renderer_family": {
@@ -3280,6 +3298,188 @@
         }
       },
       "title": "MissingnessEvidence",
+      "type": "object"
+    },
+    "Module1ReadinessSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "dataset_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dataset Name"
+        },
+        "selected_sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Sheet"
+        },
+        "resolved_domain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved Domain"
+        },
+        "resolved_entity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved Entity"
+        },
+        "row_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Row Count"
+        },
+        "column_count": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Column Count"
+        },
+        "readiness_status": {
+          "default": "needs_review",
+          "enum": [
+            "ready",
+            "ready_with_caveats",
+            "needs_review",
+            "blocked"
+          ],
+          "title": "Readiness Status",
+          "type": "string"
+        },
+        "conclusion": {
+          "title": "Conclusion",
+          "type": "string"
+        },
+        "key_risks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Key Risks",
+          "type": "array"
+        },
+        "promising_signals": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Promising Signals",
+          "type": "array"
+        }
+      },
+      "required": [
+        "conclusion"
+      ],
+      "title": "Module1ReadinessSummary",
+      "type": "object"
+    },
+    "Module2RepairSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_apply_count": {
+          "default": 0,
+          "title": "Auto Apply Count",
+          "type": "integer"
+        },
+        "review_required_count": {
+          "default": 0,
+          "title": "Review Required Count",
+          "type": "integer"
+        },
+        "approved_count": {
+          "default": 0,
+          "title": "Approved Count",
+          "type": "integer"
+        },
+        "deferred_count": {
+          "default": 0,
+          "title": "Deferred Count",
+          "type": "integer"
+        },
+        "working_layer_ready": {
+          "default": false,
+          "title": "Working Layer Ready",
+          "type": "boolean"
+        },
+        "modeling_readiness_status": {
+          "default": "needs_review",
+          "enum": [
+            "ready",
+            "ready_with_caveats",
+            "needs_review",
+            "blocked"
+          ],
+          "title": "Modeling Readiness Status",
+          "type": "string"
+        },
+        "next_action": {
+          "title": "Next Action",
+          "type": "string"
+        },
+        "what_executes_now": {
+          "items": {
+            "type": "string"
+          },
+          "title": "What Executes Now",
+          "type": "array"
+        },
+        "residual_risks": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Residual Risks",
+          "type": "array"
+        },
+        "check_taxonomy": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Check Taxonomy",
+          "type": "array"
+        }
+      },
+      "required": [
+        "next_action"
+      ],
+      "title": "Module2RepairSummary",
       "type": "object"
     },
     "ModuleAiUsageSummary": {
@@ -5256,6 +5456,633 @@
       "title": "ReportFilterSelection",
       "type": "object"
     },
+    "ReportFollowUpEditChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "choice_id": {
+          "title": "Choice Id",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "tier": {
+          "anyOf": [
+            {
+              "enum": [
+                "curated",
+                "advanced"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tier"
+        },
+        "validation_rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation Rationale"
+        },
+        "apply_route": {
+          "anyOf": [
+            {
+              "enum": [
+                "storyboard_update",
+                "refine",
+                "new_question"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Apply Route"
+        },
+        "requires_regeneration": {
+          "default": false,
+          "title": "Requires Regeneration",
+          "type": "boolean"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        }
+      },
+      "required": [
+        "choice_id",
+        "label"
+      ],
+      "title": "ReportFollowUpEditChoice",
+      "type": "object"
+    },
+    "ReportFollowUpEditProposal": {
+      "additionalProperties": false,
+      "properties": {
+        "intent": {
+          "enum": [
+            "change_visual",
+            "add_section",
+            "remove_section",
+            "reorder_section",
+            "retitle_section",
+            "change_report_mode",
+            "change_focus",
+            "change_grouping",
+            "change_metric",
+            "change_time_grain",
+            "change_narrative_tone",
+            "change_report_length"
+          ],
+          "title": "Intent",
+          "type": "string"
+        },
+        "state": {
+          "default": "ready",
+          "enum": [
+            "ready",
+            "needs_input",
+            "blocked"
+          ],
+          "title": "State",
+          "type": "string"
+        },
+        "summary": {
+          "title": "Summary",
+          "type": "string"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        },
+        "apply_route": {
+          "anyOf": [
+            {
+              "enum": [
+                "storyboard_update",
+                "refine",
+                "new_question"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Apply Route"
+        },
+        "requires_regeneration": {
+          "default": false,
+          "title": "Requires Regeneration",
+          "type": "boolean"
+        },
+        "targets": {
+          "items": {
+            "$ref": "#/$defs/ReportFollowUpEditTarget"
+          },
+          "title": "Targets",
+          "type": "array"
+        },
+        "current_state_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Current State Summary",
+          "type": "array"
+        },
+        "preview_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Preview Summary",
+          "type": "array"
+        },
+        "unchanged_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unchanged Summary",
+          "type": "array"
+        },
+        "blocked_request_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Blocked Request Reason"
+        },
+        "choices": {
+          "items": {
+            "$ref": "#/$defs/ReportFollowUpEditChoice"
+          },
+          "title": "Choices",
+          "type": "array"
+        },
+        "payload": {
+          "additionalProperties": true,
+          "title": "Payload",
+          "type": "object"
+        }
+      },
+      "required": [
+        "intent",
+        "summary",
+        "rationale"
+      ],
+      "title": "ReportFollowUpEditProposal",
+      "type": "object"
+    },
+    "ReportFollowUpEditTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "block_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Block Id"
+        },
+        "block_ordinal": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Block Ordinal"
+        },
+        "block_title": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Block Title"
+        },
+        "metric_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Metric Id"
+        },
+        "field_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field Name"
+        }
+      },
+      "title": "ReportFollowUpEditTarget",
+      "type": "object"
+    },
+    "ReportFollowUpEvidence": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Detail"
+        },
+        "source_type": {
+          "enum": [
+            "report_brief",
+            "rendered_report",
+            "computed_report_data",
+            "report_quality_check",
+            "methodology",
+            "semantic_model",
+            "dataset_query"
+          ],
+          "title": "Source Type",
+          "type": "string"
+        },
+        "source_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Ref"
+        }
+      },
+      "required": [
+        "label",
+        "source_type"
+      ],
+      "title": "ReportFollowUpEvidence",
+      "type": "object"
+    },
+    "ReportFollowUpSuggestion": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "report_revision",
+            "new_question",
+            "new_section"
+          ],
+          "title": "Action",
+          "type": "string"
+        },
+        "label": {
+          "title": "Label",
+          "type": "string"
+        },
+        "prompt": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prompt"
+        }
+      },
+      "required": [
+        "action",
+        "label"
+      ],
+      "title": "ReportFollowUpSuggestion",
+      "type": "object"
+    },
+    "ReportFollowUpTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "turn_id": {
+          "title": "Turn Id",
+          "type": "string"
+        },
+        "question": {
+          "title": "Question",
+          "type": "string"
+        },
+        "answer": {
+          "title": "Answer",
+          "type": "string"
+        },
+        "outcome": {
+          "enum": [
+            "answered_from_report",
+            "answered_from_dataset",
+            "actionable_report_edit",
+            "requires_report_revision",
+            "unsupported"
+          ],
+          "title": "Outcome",
+          "type": "string"
+        },
+        "source_classification": {
+          "enum": [
+            "report_context",
+            "dataset_query",
+            "actionable_report_edit",
+            "revision_request",
+            "unsupported"
+          ],
+          "title": "Source Classification",
+          "type": "string"
+        },
+        "intent_lane": {
+          "enum": [
+            "explain",
+            "analyze",
+            "edit_presentation",
+            "edit_analysis",
+            "unsupported"
+          ],
+          "title": "Intent Lane",
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "report_only",
+            "current_cleaned_dataset",
+            "requires_new_report",
+            "unsupported"
+          ],
+          "title": "Scope",
+          "type": "string"
+        },
+        "persistence": {
+          "default": "answer_only",
+          "enum": [
+            "none",
+            "answer_only",
+            "proposal_pending",
+            "applied"
+          ],
+          "title": "Persistence",
+          "type": "string"
+        },
+        "truth_source": {
+          "enum": [
+            "rendered_report",
+            "computed_report",
+            "methodology",
+            "bounded_dataset_query",
+            "semantic_model",
+            "unsupported"
+          ],
+          "title": "Truth Source",
+          "type": "string"
+        },
+        "why_this_path": {
+          "title": "Why This Path",
+          "type": "string"
+        },
+        "material_change_level": {
+          "default": "none",
+          "enum": [
+            "none",
+            "cosmetic",
+            "analytical",
+            "structural"
+          ],
+          "title": "Material Change Level",
+          "type": "string"
+        },
+        "report_change_consequence": {
+          "default": "no_report_change",
+          "enum": [
+            "no_report_change",
+            "proposal_only",
+            "will_regenerate",
+            "needs_new_report"
+          ],
+          "title": "Report Change Consequence",
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/ReportFollowUpEvidence"
+          },
+          "title": "Evidence",
+          "type": "array"
+        },
+        "used_dataset_query": {
+          "default": false,
+          "title": "Used Dataset Query",
+          "type": "boolean"
+        },
+        "suggested_actions": {
+          "items": {
+            "$ref": "#/$defs/ReportFollowUpSuggestion"
+          },
+          "title": "Suggested Actions",
+          "type": "array"
+        },
+        "edit_proposal": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ReportFollowUpEditProposal"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "provider": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider"
+        },
+        "model": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Model"
+        },
+        "input_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Input Tokens"
+        },
+        "output_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Tokens"
+        },
+        "total_tokens": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Total Tokens"
+        },
+        "estimated_cost_usd": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Estimated Cost Usd"
+        },
+        "applied_at": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied At"
+        },
+        "applied_via": {
+          "anyOf": [
+            {
+              "enum": [
+                "storyboard_update",
+                "refine",
+                "new_question"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Applied Via"
+        },
+        "applied_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Applied Summary",
+          "type": "array"
+        },
+        "created_at": {
+          "title": "Created At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "turn_id",
+        "question",
+        "answer",
+        "outcome",
+        "source_classification",
+        "intent_lane",
+        "scope",
+        "truth_source",
+        "why_this_path"
+      ],
+      "title": "ReportFollowUpTurn",
+      "type": "object"
+    },
     "ReportGenerationRun": {
       "additionalProperties": false,
       "properties": {
@@ -6722,6 +7549,148 @@
       "title": "SchemaDiffEntry",
       "type": "object"
     },
+    "SectionActionCapabilities": {
+      "additionalProperties": false,
+      "properties": {
+        "metric_shape": {
+          "default": "unknown",
+          "enum": [
+            "scalar",
+            "ranked",
+            "multi_series",
+            "trend",
+            "distribution",
+            "composition",
+            "relationship",
+            "process",
+            "table",
+            "unknown"
+          ],
+          "title": "Metric Shape",
+          "type": "string"
+        },
+        "current_visual_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "kpi_card",
+                "multi_kpi_panel",
+                "kpi_trend",
+                "kpi_variance",
+                "bullet_chart",
+                "progress_bar",
+                "traffic_light",
+                "bar_chart",
+                "horizontal_bar",
+                "grouped_bar_chart",
+                "stacked_bar_chart",
+                "percent_stacked_bar",
+                "lollipop_chart",
+                "dot_plot",
+                "dumbbell_chart",
+                "butterfly_chart",
+                "line_chart",
+                "multi_line_chart",
+                "area_chart",
+                "stacked_area_chart",
+                "sparkline",
+                "rolling_average_chart",
+                "run_chart",
+                "calendar_heatmap",
+                "histogram",
+                "box_plot",
+                "percentile_chart",
+                "scatter_plot",
+                "bubble_chart",
+                "scatter_trend",
+                "correlation_heatmap",
+                "donut_chart",
+                "treemap",
+                "waterfall_chart",
+                "funnel_chart",
+                "ranked_table",
+                "matrix_table",
+                "heatmap_table",
+                "standard_table",
+                "table",
+                "hierarchical_table",
+                "kpi_row"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Visual Kind"
+        },
+        "current_visual_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Current Visual Family"
+        },
+        "supported_visual_families": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supported Visual Families",
+          "type": "array"
+        },
+        "supports_cosmetic_visual_swap": {
+          "default": false,
+          "title": "Supports Cosmetic Visual Swap",
+          "type": "boolean"
+        },
+        "benchmark_status": {
+          "default": "unsupported",
+          "enum": [
+            "available",
+            "needs_input",
+            "unsupported"
+          ],
+          "title": "Benchmark Status",
+          "type": "string"
+        },
+        "threshold_policy_source": {
+          "default": "none",
+          "enum": [
+            "computed_visual",
+            "semantic_policy",
+            "user_input",
+            "none"
+          ],
+          "title": "Threshold Policy Source",
+          "type": "string"
+        },
+        "traffic_light_status": {
+          "default": "unsupported",
+          "enum": [
+            "available",
+            "needs_input",
+            "unsupported"
+          ],
+          "title": "Traffic Light Status",
+          "type": "string"
+        },
+        "capability_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Capability Notes",
+          "type": "array"
+        }
+      },
+      "title": "SectionActionCapabilities",
+      "type": "object"
+    },
     "SectionSpec": {
       "additionalProperties": false,
       "properties": {
@@ -6838,6 +7807,7 @@
                 "lollipop_chart",
                 "dot_plot",
                 "dumbbell_chart",
+                "butterfly_chart",
                 "line_chart",
                 "multi_line_chart",
                 "area_chart",
@@ -6881,6 +7851,20 @@
           "title": "Visual Candidates",
           "type": "array"
         },
+        "curated_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Curated Validated Visuals",
+          "type": "array"
+        },
+        "advanced_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Advanced Validated Visuals",
+          "type": "array"
+        },
         "visual_selection_reason": {
           "anyOf": [
             {
@@ -6921,6 +7905,57 @@
         "objective"
       ],
       "title": "SectionSpec",
+      "type": "object"
+    },
+    "SemanticBenchmarkPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "metric_key": {
+          "title": "Metric Key",
+          "type": "string"
+        },
+        "metric_label": {
+          "title": "Metric Label",
+          "type": "string"
+        },
+        "benchmark_family": {
+          "title": "Benchmark Family",
+          "type": "string"
+        },
+        "status": {
+          "default": "unsupported",
+          "enum": [
+            "available",
+            "needs_input",
+            "unsupported"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "target_hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Hint"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "metric_key",
+        "metric_label",
+        "benchmark_family",
+        "rationale"
+      ],
+      "title": "SemanticBenchmarkPolicy",
       "type": "object"
     },
     "SemanticField": {
@@ -7112,6 +8147,30 @@
             "$ref": "#/$defs/DerivedMetricDefinition"
           },
           "title": "Derived Metrics",
+          "type": "array"
+        },
+        "concept_aliases": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Concept Aliases",
+          "type": "object"
+        },
+        "benchmark_policies": {
+          "items": {
+            "$ref": "#/$defs/SemanticBenchmarkPolicy"
+          },
+          "title": "Benchmark Policies",
+          "type": "array"
+        },
+        "supportability_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Supportability Notes",
           "type": "array"
         },
         "assumptions": {
@@ -7515,6 +8574,7 @@
             "lollipop_chart",
             "dot_plot",
             "dumbbell_chart",
+            "butterfly_chart",
             "line_chart",
             "multi_line_chart",
             "area_chart",
@@ -7552,9 +8612,30 @@
           "title": "Visual Candidates",
           "type": "array"
         },
+        "curated_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Curated Validated Visuals",
+          "type": "array"
+        },
+        "advanced_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Advanced Validated Visuals",
+          "type": "array"
+        },
         "selection_reason": {
           "title": "Selection Reason",
           "type": "string"
+        },
+        "visual_validation_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Visual Validation Notes",
+          "type": "array"
         },
         "status": {
           "default": "draft",
@@ -8052,6 +9133,7 @@
             "lollipop_chart",
             "dot_plot",
             "dumbbell_chart",
+            "butterfly_chart",
             "line_chart",
             "multi_line_chart",
             "area_chart",
@@ -8095,6 +9177,27 @@
           ],
           "title": "Confidence",
           "type": "string"
+        },
+        "tier": {
+          "default": "curated",
+          "enum": [
+            "curated",
+            "advanced"
+          ],
+          "title": "Tier",
+          "type": "string"
+        },
+        "validation_rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation Rationale"
         },
         "renderer_family": {
           "anyOf": [
@@ -8150,6 +9253,7 @@
             "lollipop_chart",
             "dot_plot",
             "dumbbell_chart",
+            "butterfly_chart",
             "line_chart",
             "multi_line_chart",
             "area_chart",
@@ -8292,6 +9396,20 @@
           "title": "Visual Candidates",
           "type": "array"
         },
+        "curated_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Curated Validated Visuals",
+          "type": "array"
+        },
+        "advanced_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Advanced Validated Visuals",
+          "type": "array"
+        },
         "selected_visual": {
           "anyOf": [
             {
@@ -8311,6 +9429,7 @@
                 "lollipop_chart",
                 "dot_plot",
                 "dumbbell_chart",
+                "butterfly_chart",
                 "line_chart",
                 "multi_line_chart",
                 "area_chart",
@@ -9067,6 +10186,17 @@
       ],
       "default": null
     },
+    "readiness_summary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Module1ReadinessSummary"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
     "profile": {
       "anyOf": [
         {
@@ -9133,6 +10263,17 @@
       "anyOf": [
         {
           "$ref": "#/$defs/WorkingLayerPreview"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "repair_summary": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Module2RepairSummary"
         },
         {
           "type": "null"
@@ -9299,6 +10440,13 @@
         "$ref": "#/$defs/RefinementRecord"
       },
       "title": "Refinement History",
+      "type": "array"
+    },
+    "report_follow_up_thread": {
+      "items": {
+        "$ref": "#/$defs/ReportFollowUpTurn"
+      },
+      "title": "Report Follow Up Thread",
       "type": "array"
     },
     "evaluation_results": {

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import time
+
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 
@@ -11,6 +13,9 @@ from app.models.contracts import (
     ReportContractConfirmRequest,
     ReportContractDraftRequest,
     ReportIntentDraftRequest,
+    ReportFollowUpApplyRequest,
+    ReportFollowUpRequest,
+    ReportFollowUpResponse,
     ReportSuggestionsRequest,
     ReportStoryboardConfirmRequest,
     ReportStoryboardUpdateRequest,
@@ -20,6 +25,7 @@ from app.models.contracts import (
     SessionSnapshot,
     WorkingLayerPreview,
 )
+from app.services import demo_datasets
 from app.services.sessions import SessionStore
 from app.services.stubs import (
     default_capability_manifest,
@@ -365,7 +371,14 @@ def get_rendered_report(session_id: str, store: SessionStore = Depends(get_store
 @router.post("/sessions/{session_id}/generate-report", response_model=SessionSnapshot)
 def generate_report(session_id: str, store: SessionStore = Depends(get_store)) -> SessionSnapshot:
     try:
-        return store.generate_report(session_id)
+        snapshot = store.generate_report(session_id)
+        for _ in range(80):
+            status = store.get_report_status(session_id)
+            if status.report_generation_run is None or status.report_generation_run.status != "running":
+                break
+            time.sleep(0.25)
+        store.get_or_build_methodology(session_id)
+        return store.get_snapshot(snapshot.session.session_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Session not found.") from exc
     except (TypeError, ValueError) as exc:
@@ -388,6 +401,47 @@ def start_report_generation(session_id: str, store: SessionStore = Depends(get_s
 def get_report_status(session_id: str, store: SessionStore = Depends(get_store)) -> ReportStatusSnapshot:
     try:
         return store.get_report_status(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Session not found.") from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/sessions/{session_id}/report-follow-up", response_model=ReportFollowUpResponse)
+def get_report_follow_up(session_id: str, store: SessionStore = Depends(get_store)) -> ReportFollowUpResponse:
+    try:
+        return store.get_report_follow_up(session_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Session not found.") from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sessions/{session_id}/report-follow-up", response_model=ReportFollowUpResponse)
+def submit_report_follow_up(
+    session_id: str,
+    payload: ReportFollowUpRequest,
+    store: SessionStore = Depends(get_store),
+) -> ReportFollowUpResponse:
+    try:
+        return store.submit_report_follow_up(session_id, payload)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Session not found.") from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sessions/{session_id}/report-follow-up/{turn_id}/apply", response_model=SessionSnapshot)
+def apply_report_follow_up(
+    session_id: str,
+    turn_id: str,
+    payload: ReportFollowUpApplyRequest,
+    store: SessionStore = Depends(get_store),
+) -> SessionSnapshot:
+    try:
+        snapshot = store.apply_report_follow_up(session_id, turn_id, payload)
+        store.get_or_build_methodology(session_id)
+        return store.get_snapshot(snapshot.session.session_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Session not found.") from exc
     except (TypeError, ValueError) as exc:
@@ -478,8 +532,8 @@ def run_evaluation(session_id: str, store: SessionStore = Depends(get_store)) ->
 
 
 @router.get("/reference/demo-datasets")
-def list_demo_datasets(store: SessionStore = Depends(get_store)) -> dict[str, object]:
-    return {"datasets": [item.model_dump(mode="json") for item in store.list_demo_datasets()]}
+def list_demo_datasets(settings: AppSettings = Depends(get_settings)) -> dict[str, object]:
+    return {"datasets": [item.model_dump(mode="json") for item in demo_datasets.list_demo_datasets(settings)]}
 
 
 @router.get("/reference/templates")

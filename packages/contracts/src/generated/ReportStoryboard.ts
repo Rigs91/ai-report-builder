@@ -43,6 +43,7 @@ export type RecommendedVisual =
   | "lollipop_chart"
   | "dot_plot"
   | "dumbbell_chart"
+  | "butterfly_chart"
   | "line_chart"
   | "multi_line_chart"
   | "area_chart"
@@ -85,6 +86,7 @@ export type Kind =
   | "lollipop_chart"
   | "dot_plot"
   | "dumbbell_chart"
+  | "butterfly_chart"
   | "line_chart"
   | "multi_line_chart"
   | "area_chart"
@@ -113,11 +115,16 @@ export type Kind =
   | "kpi_row";
 export type Reason = string;
 export type Confidence = "low" | "medium" | "high";
+export type Tier = "curated" | "advanced";
+export type ValidationRationale = string | null;
 export type RendererFamily = string | null;
 export type SupportsChart = boolean;
 export type SupportsTable = boolean;
 export type VisualCandidates = VisualChoiceCandidate[];
+export type CuratedValidatedVisuals = VisualChoiceCandidate[];
+export type AdvancedValidatedVisuals = VisualChoiceCandidate[];
 export type SelectionReason = string;
+export type VisualValidationNotes = string[];
 export type Status1 = "draft" | "needs_input" | "confirmed" | "blocked";
 export type Blocks = StoryboardBlock[];
 export type FollowUpQuestions = string[];
@@ -159,7 +166,10 @@ export interface StoryboardBlock {
   filters?: Filters;
   recommended_visual: RecommendedVisual;
   visual_candidates?: VisualCandidates;
+  curated_validated_visuals?: CuratedValidatedVisuals;
+  advanced_validated_visuals?: AdvancedValidatedVisuals;
   selection_reason: SelectionReason;
+  visual_validation_notes?: VisualValidationNotes;
   status?: Status1;
 }
 export interface ReportFilterSelection {
@@ -171,6 +181,8 @@ export interface VisualChoiceCandidate {
   kind: Kind;
   reason: Reason;
   confidence?: Confidence;
+  tier?: Tier;
+  validation_rationale?: ValidationRationale;
   renderer_family?: RendererFamily;
   supports_chart?: SupportsChart;
   supports_table?: SupportsTable;

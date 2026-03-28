@@ -24,7 +24,13 @@
       "area_chart",
       "sparkline",
       "bullet_chart",
-      "progress_bar"
+      "progress_bar",
+      "horizontal_bar",
+      "bar_chart",
+      "lollipop_chart",
+      "box_plot",
+      "histogram",
+      "percentile_chart"
     ],
     "requires_chart_capable_primary": true,
     "expected_section_terms": ["stay", "length of stay", "los"]

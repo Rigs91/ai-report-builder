@@ -836,8 +836,10 @@ def _measure_priority(request: ReportContractPlannerRequest, field_name: str) ->
     score = min(40, _field_match_score(request.prompt, field_name))
     if lowered == ROW_COUNT_MEASURE:
         score += 20
-        if {"volume", "count", "counts", "trend", "trends", "encounter"} & tokens:
+        if {"volume", "count", "counts", "trend", "trends", "encounter", "encounters", "visit", "visits"} & tokens:
             score += 30
+        if {"mix", "composition", "share", "distribution", "disposition", "dispositions"} & tokens:
+            score += 20
         if non_count_prompt:
             score -= 40
         if {"variance", "forecast", "budget", "spend", "risk", "cost"} & tokens:
@@ -1719,7 +1721,7 @@ def _coerce_visual_families(values: list[str] | None) -> list[str]:
         normalized = report_visual_registry.normalize_visual_kind(value)
         if normalized in allowed and normalized not in visual_families:
             visual_families.append(normalized)
-    return visual_families[:3]
+    return visual_families[:5]
 
 
 def _seed_draft_from_suggestion(
@@ -1844,11 +1846,12 @@ def _validated_suggestion_batch(
         suggested_visual_families = list(seeded.suggested_visual_families)
         if not suggested_visual_families:
             primary_block = mapped_contract.analysis_blocks[0]
+            fallback_visuals = primary_block.curated_validated_visuals or primary_block.visual_candidates
             suggested_visual_families = [
                 report_visual_registry.normalize_visual_kind(primary_block.recommended_visual),
                 *[
                     report_visual_registry.normalize_visual_kind(candidate.kind)
-                    for candidate in primary_block.visual_candidates[:2]
+                    for candidate in fallback_visuals[:4]
                 ],
             ]
             suggested_visual_families = _coerce_visual_families(suggested_visual_families)
@@ -1982,7 +1985,7 @@ def _recommended_visual_for_block(
     top_n: int | None,
     question: str | None = None,
 ) -> str:
-    selected_visual, _, _, _, _ = report_visual_registry.resolve_visual_selection(
+    selection = report_visual_registry.resolve_visual_selection(
         preferred_kind=None,
         proposed_candidates=None,
         question=question,
@@ -1994,7 +1997,7 @@ def _recommended_visual_for_block(
         breakout_dimension=breakout_dimension,
         top_n=top_n,
     )
-    return selected_visual
+    return selection.selected_kind
 
 
 def _split_prompt_into_requests(prompt: str) -> list[str]:
@@ -2132,7 +2135,7 @@ def _fallback_blocks(
             )
             breakout_dimension = dimension_candidates[0] if dimension_candidates else None
         top_n = _top_n_from_text(segment)
-        recommended_visual, visual_candidates, visual_reason, _, _ = report_visual_registry.resolve_visual_selection(
+        selection = report_visual_registry.resolve_visual_selection(
             preferred_kind=None,
             proposed_candidates=None,
             question=segment,
@@ -2163,13 +2166,16 @@ def _fallback_blocks(
                 time_field=time_field,
                 breakout_dimension=breakout_dimension,
                 top_n=top_n,
-                recommended_visual=recommended_visual,
-                visual_candidates=visual_candidates,
+                recommended_visual=selection.selected_kind,
+                visual_candidates=selection.curated_candidates,
+                curated_validated_visuals=selection.curated_candidates,
+                advanced_validated_visuals=selection.advanced_candidates,
                 selection_reason=(
-                    f"Derived metric '{segment_metric.title}' matched from the question using the cleaned working-layer field catalog. {visual_reason}"
+                    f"Derived metric '{segment_metric.title}' matched from the question using the cleaned working-layer field catalog. {selection.reason}"
                     if segment_metric is not None
-                    else f"Derived from the prompt using the cleaned working-layer field catalog. {visual_reason}"
+                    else f"Derived from the prompt using the cleaned working-layer field catalog. {selection.reason}"
                 ),
+                visual_validation_notes=selection.validation_notes,
                 status="draft",
             )
         )
@@ -2266,9 +2272,12 @@ def _validated_blocks(
                 "Derived metric sections do not keep record count as a paired comparison series unless the question is explicitly about volume."
             )
             comparison_measure = None
-        recommended_visual, visual_candidates, visual_reason, visual_validation_status, visual_validation_notes = report_visual_registry.resolve_visual_selection(
+        selection = report_visual_registry.resolve_visual_selection(
             preferred_kind=block.recommended_visual,
-            proposed_candidates=block.visual_candidates,
+            proposed_candidates=[
+                *(block.curated_validated_visuals or block.visual_candidates),
+                *block.advanced_validated_visuals,
+            ],
             question=block.question_answered or draft.business_question,
             metric_kind=metric_kind,
             primary_measure=primary_measure,
@@ -2278,10 +2287,10 @@ def _validated_blocks(
             breakout_dimension=breakout_dimension,
             top_n=block.top_n,
         )
-        quality_notes.extend(visual_validation_notes)
-        if visual_validation_status == "fallback":
+        quality_notes.extend(selection.validation_notes)
+        if selection.status == "fallback":
             quality_notes.append(
-                f"Block {index} switched to {recommended_visual} because the requested visual did not fit the section shape safely."
+                f"Block {index} switched to {selection.selected_kind} because the requested visual did not fit the section shape safely."
             )
         if metric_kind == "derived" and derived_metric is None:
             block_follow_up.append(
@@ -2334,13 +2343,16 @@ def _validated_blocks(
                     "grouping_dimension": grouping_dimension,
                     "time_field": time_field,
                     "breakout_dimension": breakout_dimension,
-                    "recommended_visual": recommended_visual,
-                    "visual_candidates": visual_candidates,
+                    "recommended_visual": selection.selected_kind,
+                    "visual_candidates": selection.curated_candidates,
+                    "curated_validated_visuals": selection.curated_candidates,
+                    "advanced_validated_visuals": selection.advanced_candidates,
                     "selection_reason": (
-                        f"{block.selection_reason} Uses derived metric '{derived_metric.title}' from {', '.join(derived_metric.source_fields)}. {visual_reason}"
+                        f"{block.selection_reason} Uses derived metric '{derived_metric.title}' from {', '.join(derived_metric.source_fields)}. {selection.reason}"
                         if derived_metric is not None
-                        else f"{block.selection_reason} {visual_reason}".strip()
+                        else f"{block.selection_reason} {selection.reason}".strip()
                     ),
+                    "visual_validation_notes": selection.validation_notes,
                     "status": "blocked" if mismatch_reason or unsupported_reason else "draft" if not block_follow_up else "needs_input",
                 }
             )
@@ -2622,7 +2634,18 @@ def build_report_intent(contract: ReportContract) -> ReportIntent:
 def build_report_storyboard(contract: ReportContract) -> ReportStoryboard:
     blocks = list(contract.analysis_blocks)
     if not blocks:
-        recommended_visual = _recommended_visual_for_block(
+        selection = report_visual_registry.resolve_visual_selection(
+            preferred_kind=_recommended_visual_for_block(
+                metric_kind=contract.primary_metric_kind,
+                primary_measure=contract.primary_measure,
+                comparison_measure=contract.comparison_measure,
+                grouping_dimension=contract.primary_dimension,
+                time_field=contract.primary_time_field,
+                breakout_dimension=None,
+                top_n=None,
+                question=contract.business_question,
+            ),
+            proposed_candidates=None,
             metric_kind=contract.primary_metric_kind,
             primary_measure=contract.primary_measure,
             comparison_measure=contract.comparison_measure,
@@ -2645,18 +2668,12 @@ def build_report_storyboard(contract: ReportContract) -> ReportStoryboard:
                 comparison_measure=contract.comparison_measure,
                 grouping_dimension=contract.primary_dimension,
                 time_field=contract.primary_time_field,
-                recommended_visual=recommended_visual,
-                visual_candidates=report_visual_registry.default_visual_candidates(
-                    question=contract.business_question,
-                    metric_kind=contract.primary_metric_kind,
-                    primary_measure=contract.primary_measure,
-                    comparison_measure=contract.comparison_measure,
-                    grouping_dimension=contract.primary_dimension,
-                    time_field=contract.primary_time_field,
-                    breakout_dimension=None,
-                    top_n=None,
-                ),
-                selection_reason="Synthesized from the confirmed report contract fields for compatibility.",
+                recommended_visual=selection.selected_kind,
+                visual_candidates=selection.curated_candidates,
+                curated_validated_visuals=selection.curated_candidates,
+                advanced_validated_visuals=selection.advanced_candidates,
+                selection_reason=f"Synthesized from the confirmed report contract fields for compatibility. {selection.reason}".strip(),
+                visual_validation_notes=selection.validation_notes,
                 status="confirmed" if contract.status == "confirmed" else "draft",
             )
         ]
@@ -3009,7 +3026,7 @@ def _build_prompt(request: ReportContractPlannerRequest) -> tuple[str, str]:
                   "Choose one recommended archetype from supported_archetypes.",
                   "Create one storyboard block per distinct report ask when the prompt contains multiple asks.",
                   "Choose recommended_visual and visual_candidates only from allowed_visual_registry.",
-                  "Return one primary visual and up to two alternates in visual_candidates for each block.",
+                  "Return one primary visual plus a broader validated shortlist in visual_candidates for each block.",
                   "Use a matrix-style visual when the user asks for a nested breakdown such as 'top dispositions within each complaint'.",
                   "Do not let a non-count question collapse to row count as the main answer.",
                   "Prefer the fewest sections needed to answer the question well for the chosen report_mode.",

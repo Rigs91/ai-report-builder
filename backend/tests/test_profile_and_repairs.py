@@ -11,6 +11,7 @@ import httpx
 import pandas as pd
 import polars as pl
 import pytest
+from pandas.testing import assert_frame_equal
 from fastapi.testclient import TestClient
 
 from app.config import get_settings
@@ -20,7 +21,7 @@ from app.models.contracts import (
     RepairAction,
     RepairActionDecision,
 )
-from app.services import profiling, provider_runtime, repair, semantic
+from app.services import profiling, provider_runtime, repair, semantic, showcase_dataset
 from app.services import repair_strategist as repair_strategist_service
 from app.services import report_contract_planner as report_contract_planner_service
 from app.services.repair_strategist import (
@@ -39,7 +40,7 @@ from app.services.repair_strategist import (
 )
 from app.services.report_contract_planner import FixtureReportContractPlanner
 from app.services.sessions import SessionStore
-from backend.tests.helpers import dataset_path, load_manifest
+from backend.tests.helpers import dataset_path, load_manifest, sample_dataset_path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -3436,3 +3437,181 @@ def test_broken_schema_profile_stays_reviewable_and_non_blocking(monkeypatch) ->
     assert profile.quality_findings
     assert profile.repair_handoff.review_required
     assert any(action.kind in {"parse_datetime", "numeric_coercion_review", "exclude_unusable_field"} for action in repair_plan.actions)
+
+
+def test_healthcare_showcase_generator_is_deterministic_and_matches_checked_in_csv() -> None:
+    generated_once = showcase_dataset.build_healthcare_showcase_dataframe()
+    generated_twice = showcase_dataset.build_healthcare_showcase_dataframe()
+
+    assert len(generated_once) == showcase_dataset.SHOWCASE_ROW_COUNT
+    assert len(generated_once.columns) == 45
+    assert_frame_equal(generated_once, generated_twice, check_dtype=False)
+
+    csv_snapshot = pd.read_csv(sample_dataset_path("healthcare_showcase_1000.csv"))
+    generated_csv = generated_once.copy()
+    for column in (
+        "encounter_date",
+        "arrival_datetime",
+        "triage_datetime",
+        "provider_seen_datetime",
+        "admit_datetime",
+        "disposition_datetime",
+        "discharge_datetime",
+    ):
+        generated_csv[column] = pd.to_datetime(generated_csv[column], errors="coerce").dt.strftime("%Y-%m-%d %H:%M:%S")
+    generated_csv["encounter_date"] = pd.to_datetime(generated_once["encounter_date"], errors="coerce").dt.strftime("%Y-%m-%d")
+    for frame in (csv_snapshot, generated_csv):
+        frame["patient_zip_prefix"] = frame["patient_zip_prefix"].astype(str)
+    csv_snapshot = csv_snapshot.where(pd.notna(csv_snapshot), None)
+    generated_csv = generated_csv.where(pd.notna(generated_csv), None)
+
+    assert_frame_equal(csv_snapshot, generated_csv, check_dtype=False)
+
+
+def test_healthcare_showcase_workbook_profiles_as_healthcare_encounter_with_required_metrics() -> None:
+    loaded = profiling.load_dataset(sample_dataset_path("healthcare_showcase_1000.xlsx"))
+    profile = profiling.build_profile("showcase-healthcare-session", loaded)
+    semantic_model = semantic.build_semantic_model(profile, loaded.dataframe)
+
+    assert loaded.dataframe.height == 1000
+    assert loaded.dataframe.width == 45
+    assert semantic_model.entity_name == "healthcare_encounter"
+    assert {field.name for field in semantic_model.dimensions} >= {
+        "facility",
+        "department",
+        "chief_complaint",
+        "chief_complaint_group",
+        "discharge_disposition",
+        "claim_status",
+    }
+    assert {field.name for field in semantic_model.measures} >= {
+        "total_charges",
+        "allowed_amount",
+        "paid_amount",
+        "bal_amt",
+        "boarding_minutes",
+    }
+    assert {field.name for field in semantic_model.time_fields} >= {
+        "arrival_datetime",
+        "triage_datetime",
+        "provider_seen_datetime",
+        "disposition_datetime",
+        "discharge_datetime",
+    }
+    assert {metric.metric_id for metric in semantic_model.derived_metrics} >= {
+        "ed_length_of_stay",
+        "avg_time_to_provider",
+        "avg_time_to_triage",
+        "left_without_being_seen_rate",
+    }
+
+
+def test_healthcare_showcase_planted_story_metrics_surface_as_expected() -> None:
+    dataframe = pd.read_excel(sample_dataset_path("healthcare_showcase_1000.xlsx"))
+    normalized = dataframe.copy()
+    normalized["insurance_type"] = normalized["insurance_type"].astype(str).str.strip().str.title()
+    normalized["claim_status"] = normalized["claim_status"].astype(str).str.strip().str.title()
+    normalized["plan_name"] = normalized["plan_name"].fillna("Unknown Plan")
+    normalized["denied"] = normalized["denial_flag"].astype(str).str.lower().eq("yes").astype(int)
+    normalized["lwbs"] = normalized["left_without_being_seen_flag"].astype(str).str.lower().eq("yes").astype(int)
+    normalized["wait_minutes"] = (
+        pd.to_datetime(normalized["provider_seen_datetime"], errors="coerce")
+        - pd.to_datetime(normalized["arrival_datetime"], errors="coerce")
+    ).dt.total_seconds() / 60.0
+    normalized["los_minutes"] = (
+        pd.to_datetime(normalized["discharge_datetime"], errors="coerce")
+        - pd.to_datetime(normalized["arrival_datetime"], errors="coerce")
+    ).dt.total_seconds() / 60.0
+
+    highest_wait = (
+        normalized.dropna(subset=["wait_minutes"])
+        .groupby(["facility", "shift_bucket"])["wait_minutes"]
+        .mean()
+        .sort_values(ascending=False)
+        .index[0]
+    )
+    highest_boarding_facility = (
+        normalized.loc[normalized["discharge_disposition"].isin(["Admitted Inpatient", "Transferred Acute Care"])]
+        .groupby("facility")["boarding_minutes"]
+        .mean()
+        .sort_values(ascending=False)
+        .index[0]
+    )
+    exchange_silver = normalized.loc[
+        (normalized["insurance_type"] == "Exchange") & (normalized["plan_name"] == "Silver Exchange 4500")
+    ]
+    lwbs_hotspot = (
+        normalized.groupby(["facility", "shift_bucket"])["lwbs"]
+        .mean()
+        .sort_values(ascending=False)
+        .index[0]
+    )
+
+    assert highest_wait == ("Harbor View Medical Center", "Night")
+    assert highest_boarding_facility == "Summit Regional Hospital"
+    assert exchange_silver["bal_amt"].mean() > normalized.loc[normalized["insurance_type"] == "Commercial", "bal_amt"].mean()
+    assert exchange_silver["denied"].mean() >= 0.3
+    assert lwbs_hotspot == ("Harbor View Medical Center", "Night")
+    assert normalized.groupby("chief_complaint_group")["los_minutes"].mean().sort_values(ascending=False).index[0] in {
+        "Behavioral Health",
+        "Infection and Sepsis",
+    }
+
+
+def test_healthcare_showcase_upload_generates_four_grounded_report_suggestions(monkeypatch) -> None:
+    monkeypatch.setattr(repair, "create_repair_strategist_provider", lambda: _StubRepairStrategistProvider())
+    monkeypatch.setattr(
+        report_contract_planner_service,
+        "create_report_contract_planner_provider",
+        lambda: FixtureReportContractPlanner(),
+    )
+    client = TestClient(app)
+
+    session_response = client.post("/api/sessions")
+    session_response.raise_for_status()
+    session_id = session_response.json()["session"]["session_id"]
+
+    with sample_dataset_path("healthcare_showcase_1000.xlsx").open("rb") as handle:
+        upload_response = client.post(
+            f"/api/sessions/{session_id}/upload",
+            files={"file": ("healthcare_showcase_1000.xlsx", handle, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    upload_response.raise_for_status()
+
+    client.get(f"/api/sessions/{session_id}/profile").raise_for_status()
+    repair_plan_response = client.post(f"/api/sessions/{session_id}/repair-plan")
+    repair_plan_response.raise_for_status()
+    actions = repair_plan_response.json()["repair_plan"]["actions"]
+    decisions = []
+    for item in actions:
+        if item.get("decision_mode") == "modeling_status":
+            decisions.append(
+                {
+                    "action_id": str(item["action_id"]),
+                    "modeling_status": str(item.get("recommended_modeling_status") or "modeled"),
+                }
+            )
+        else:
+            decisions.append({"action_id": str(item["action_id"]), "decision": "apply"})
+
+    approval_response = client.post(
+        f"/api/sessions/{session_id}/repair-approval",
+        json={"action_decisions": decisions},
+    )
+    approval_response.raise_for_status()
+    client.get(f"/api/sessions/{session_id}/semantic-model").raise_for_status()
+
+    suggestions_response = client.post(
+        f"/api/sessions/{session_id}/report-suggestions",
+        json={"prompt": "What are the strongest grounded report opportunities in this dataset?", "desired_count": 4},
+    )
+    suggestions_response.raise_for_status()
+    suggestions = suggestions_response.json()["report_contract"]["suggested_questions"]
+
+    assert len(suggestions) == 4
+    assert all(item["reportability_score"] > 0 for item in suggestions)
+    assert all(item["suggested_visual_families"] for item in suggestions)
+    assert any(item.get("uses_derived_metric") for item in suggestions)
+    combined_questions = " ".join(str(item["question"]).lower() for item in suggestions)
+    assert any(token in combined_questions for token in ("stay", "wait", "boarding"))
+    assert any(token in combined_questions for token in ("payer", "insurance", "complaint", "disposition", "left without being seen", "lwbs"))

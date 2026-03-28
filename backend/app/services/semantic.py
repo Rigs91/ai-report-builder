@@ -14,6 +14,7 @@ from app.models.contracts import (
     ReadinessDecision,
     ResidualRiskSummary,
     SemanticField,
+    SemanticBenchmarkPolicy,
     SemanticModel,
     WorkingLayerSummary,
 )
@@ -252,6 +253,104 @@ def _append_derived_metric(
             ],
         )
     )
+
+
+def _concept_alias_map(
+    dimensions: list[SemanticField],
+    measures: list[SemanticField],
+    time_fields: list[SemanticField],
+    derived_metrics: list[DerivedMetricDefinition],
+) -> dict[str, list[str]]:
+    aliases: dict[str, list[str]] = {}
+    for field in [*dimensions, *measures, *time_fields]:
+        values = sorted({_normalized_text(alias) for alias in [field.name, field.business_name, *field.aliases] if alias})
+        if values:
+            aliases[field.name] = values
+    for metric in derived_metrics:
+        values = sorted(
+            {
+                _normalized_text(alias)
+                for alias in [metric.metric_id, metric.title, *metric.question_aliases, *metric.match_values]
+                if alias
+            }
+        )
+        if values:
+            aliases[metric.metric_id] = values
+    return aliases
+
+
+def _benchmark_policies(
+    entity_name: str,
+    measures: list[SemanticField],
+    derived_metrics: list[DerivedMetricDefinition],
+) -> list[SemanticBenchmarkPolicy]:
+    policies: list[SemanticBenchmarkPolicy] = []
+    if entity_name == "healthcare_encounter":
+        policy_map = {
+            "avg_time_to_provider": (
+                "service_level",
+                "Operational wait-time thresholds can use service-level or facility-level targets for green/yellow/red status.",
+                "Prefer the facility or department service-level target when rendering KPI benchmark visuals.",
+                "available",
+            ),
+            "avg_time_to_triage": (
+                "service_level",
+                "Triage delay thresholds can use operational service-level targets for traffic-light or bullet-style KPI views.",
+                "Prefer the triage service target when rendering KPI benchmark visuals.",
+                "available",
+            ),
+            "ed_length_of_stay": (
+                "throughput",
+                "LOS benchmarks can use throughput targets or observation-stay thresholds for KPI benchmark visuals.",
+                "Prefer encounter-type-specific LOS targets when available.",
+                "available",
+            ),
+            "left_without_being_seen_rate": (
+                "quality",
+                "LWBS rate supports threshold-based quality signaling because the metric is already a bounded rate.",
+                "Prefer a facility-level LWBS target or threshold band.",
+                "available",
+            ),
+        }
+        for metric in derived_metrics:
+            if metric.metric_id not in policy_map:
+                continue
+            family, rationale, target_hint, status = policy_map[metric.metric_id]
+            policies.append(
+                SemanticBenchmarkPolicy(
+                    metric_key=metric.metric_id,
+                    metric_label=metric.title,
+                    benchmark_family=family,
+                    status=status,  # type: ignore[arg-type]
+                    target_hint=target_hint,
+                    rationale=rationale,
+                )
+            )
+        for field in measures:
+            lowered = field.name.lower()
+            if "boarding" in lowered:
+                policies.append(
+                    SemanticBenchmarkPolicy(
+                        metric_key=field.name,
+                        metric_label=field.business_name,
+                        benchmark_family="throughput",
+                        status="available",
+                        target_hint="Prefer facility or service-level boarding thresholds before using traffic-light presentation.",
+                        rationale="Boarding minutes can support threshold-based operational signaling when a service benchmark is available.",
+                    )
+                )
+            elif "denial" in lowered:
+                policies.append(
+                    SemanticBenchmarkPolicy(
+                        metric_key=field.name,
+                        metric_label=field.business_name,
+                        benchmark_family="revenue_cycle",
+                        status="needs_input",
+                        target_hint="Define whether the benchmark should be denial count, denial rate, or denied dollars first.",
+                        rationale="Denial-related fields often need an explicit rate or dollar-denial policy before benchmark visuals are defensible.",
+                    )
+                )
+    return policies
 
 
 def _derived_metric_candidates(
@@ -643,6 +742,19 @@ def build_semantic_model(
     kpis = _kpi_candidates(profile, measure_names, semantic_field_names)
     derived_metrics = _derived_metric_candidates(profile, dimensions, measures, time_fields)
     entity_name = _entity_name(profile)
+    concept_aliases = _concept_alias_map(dimensions, measures, time_fields, derived_metrics)
+    benchmark_policies = _benchmark_policies(entity_name, measures, derived_metrics)
+    supportability_notes = [
+        "Follow-up analysis is bounded to the current cleaned dataset, supported fields, and derived metrics only.",
+        "Presentation edits still require section-level capability checks before they can be applied safely.",
+        *(
+            [
+                "Healthcare-first concept packs are active for facility, department, shift, acuity, complaint, disposition, payer, and claim outcome concepts."
+            ]
+            if entity_name == "healthcare_encounter"
+            else []
+        ),
+    ]
 
     return SemanticModel(
         session_id=profile.session_id,
@@ -654,6 +766,9 @@ def build_semantic_model(
         time_fields=time_fields,
         kpi_candidates=kpis,
         derived_metrics=derived_metrics,
+        concept_aliases=concept_aliases,
+        benchmark_policies=benchmark_policies,
+        supportability_notes=supportability_notes,
         assumptions=[
             "Semantic roles are heuristic and should be reviewed before report planning.",
             "Numeric truth remains deterministic and is not produced by the semantic model.",

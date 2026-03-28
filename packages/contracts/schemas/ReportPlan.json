@@ -325,6 +325,7 @@
                 "lollipop_chart",
                 "dot_plot",
                 "dumbbell_chart",
+                "butterfly_chart",
                 "line_chart",
                 "multi_line_chart",
                 "area_chart",
@@ -366,6 +367,20 @@
             "$ref": "#/$defs/VisualChoiceCandidate"
           },
           "title": "Visual Candidates",
+          "type": "array"
+        },
+        "curated_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Curated Validated Visuals",
+          "type": "array"
+        },
+        "advanced_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Advanced Validated Visuals",
           "type": "array"
         },
         "visual_selection_reason": {
@@ -430,6 +445,7 @@
             "lollipop_chart",
             "dot_plot",
             "dumbbell_chart",
+            "butterfly_chart",
             "line_chart",
             "multi_line_chart",
             "area_chart",
@@ -473,6 +489,27 @@
           ],
           "title": "Confidence",
           "type": "string"
+        },
+        "tier": {
+          "default": "curated",
+          "enum": [
+            "curated",
+            "advanced"
+          ],
+          "title": "Tier",
+          "type": "string"
+        },
+        "validation_rationale": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Validation Rationale"
         },
         "renderer_family": {
           "anyOf": [
@@ -528,6 +565,7 @@
             "lollipop_chart",
             "dot_plot",
             "dumbbell_chart",
+            "butterfly_chart",
             "line_chart",
             "multi_line_chart",
             "area_chart",
@@ -670,6 +708,20 @@
           "title": "Visual Candidates",
           "type": "array"
         },
+        "curated_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Curated Validated Visuals",
+          "type": "array"
+        },
+        "advanced_validated_visuals": {
+          "items": {
+            "$ref": "#/$defs/VisualChoiceCandidate"
+          },
+          "title": "Advanced Validated Visuals",
+          "type": "array"
+        },
         "selected_visual": {
           "anyOf": [
             {
@@ -689,6 +741,7 @@
                 "lollipop_chart",
                 "dot_plot",
                 "dumbbell_chart",
+                "butterfly_chart",
                 "line_chart",
                 "multi_line_chart",
                 "area_chart",

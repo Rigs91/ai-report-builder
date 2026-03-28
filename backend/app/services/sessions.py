@@ -24,12 +24,18 @@ from app.models.contracts import (
     EvaluationResults,
     IngestionPreview,
     IntentBrief,
+    Module1ReadinessSummary,
+    Module2RepairSummary,
     ReportIntent,
     ReportIntentDraftRequest,
     ReportBrief,
     ReportContract,
     ReportContractConfirmRequest,
     ReportContractDraftRequest,
+    ReportFollowUpApplyRequest,
+    ReportFollowUpRequest,
+    ReportFollowUpResponse,
+    ReportFollowUpTurn,
     ReportSuggestionsRequest,
     ReportGenerationRun,
     ReportGenerationStage,
@@ -67,6 +73,7 @@ from app.services import (
     repair,
     refinement,
     report_export,
+    report_follow_up,
     report_contract_planner,
     report_planning,
     report_quality,
@@ -129,6 +136,7 @@ SESSION_JSON_COLUMNS = {
     "computed_report_data_json": "TEXT",
     "rendered_report_json": "TEXT",
     "refinement_history_json": "TEXT",
+    "report_follow_up_thread_json": "TEXT",
     "evaluation_results_json": "TEXT",
     "methodology_json": "TEXT",
 }
@@ -330,6 +338,194 @@ def _derive_visible_preview_columns(
     return ordered_columns[:column_limit]
 
 
+def _build_readiness_summary(
+    state: SessionState,
+    *,
+    ingestion_preview: IngestionPreview | None,
+    profile: DatasetProfile | None,
+    semantic_model: SemanticModel | None,
+    run_state: RunState | None,
+) -> Module1ReadinessSummary | None:
+    if ingestion_preview is None and profile is None:
+        return None
+
+    dataset_name = profile.dataset_name if profile is not None else state.dataset_name
+    selected_sheet = state.selected_sheet or (ingestion_preview.selected_sheet if ingestion_preview is not None else None)
+    selected_sheet_preview = (
+        next(
+            (sheet for sheet in ingestion_preview.available_sheets if sheet.name == selected_sheet),
+            None,
+        )
+        if ingestion_preview is not None and selected_sheet
+        else None
+    )
+    resolved_domain = profile.resolved_domain if profile is not None else None
+    resolved_entity = (
+        semantic_model.entity_name
+        if semantic_model is not None
+        else profile.resolved_entity
+        if profile is not None
+        else None
+    )
+    row_count = profile.row_count if profile is not None else selected_sheet_preview.row_count if selected_sheet_preview is not None else None
+    column_count = (
+        profile.column_count if profile is not None else selected_sheet_preview.column_count if selected_sheet_preview is not None else None
+    )
+
+    if ingestion_preview is not None and ingestion_preview.blocked:
+        readiness_status = "blocked"
+    elif profile is not None:
+        readiness_status = profile.readiness_decision.status
+    elif run_state is not None and run_state.status == "blocked":
+        readiness_status = "blocked"
+    elif ingestion_preview is not None and ingestion_preview.parse_warnings:
+        readiness_status = "ready_with_caveats"
+    else:
+        readiness_status = "ready"
+
+    key_risks = list(
+        dict.fromkeys(
+            [
+                *(profile.readiness_decision.reasons if profile is not None else []),
+                *(ingestion_preview.parse_warnings[:4] if ingestion_preview is not None else []),
+                *((run_state.detail or [])[:3] if run_state is not None and run_state.status == "blocked" else []),
+            ]
+        )
+    )[:6]
+    promising_signals = list(
+        dict.fromkeys(
+            [
+                *(profile.operator_brief[:4] if profile is not None else []),
+                *(
+                    [profile.domain_resolution_summary]
+                    if profile is not None and profile.domain_resolution_summary
+                    else []
+                ),
+                *(
+                    [f"Selected sheet: {selected_sheet}."]
+                    if selected_sheet
+                    else []
+                ),
+            ]
+        )
+    )[:6]
+    conclusion_map = {
+        "ready": "The dataset is ready to move into repair planning.",
+        "ready_with_caveats": "The dataset is usable, but the issues below should stay visible through repair and trust.",
+        "needs_review": "The dataset is understood well enough to continue, but it still needs operator review before Module 2 decisions are safe.",
+        "blocked": "The current workbook selection is blocked and needs a different sheet, lens, or a profile retry before the workflow can continue.",
+    }
+
+    return Module1ReadinessSummary(
+        dataset_name=dataset_name,
+        selected_sheet=selected_sheet,
+        resolved_domain=resolved_domain,
+        resolved_entity=resolved_entity,
+        row_count=row_count,
+        column_count=column_count,
+        readiness_status=readiness_status,
+        conclusion=conclusion_map[readiness_status],
+        key_risks=key_risks,
+        promising_signals=promising_signals,
+    )
+
+
+def _build_repair_summary(
+    *,
+    repair_plan: DataQualityRepairPlan | None,
+    repair_execution_receipt: RepairExecutionReceipt | None,
+    working_layer_summary: WorkingLayerSummary | None,
+    residual_risk_summary: ResidualRiskSummary | None,
+    modeling_readiness: ReadinessDecision | None,
+) -> Module2RepairSummary | None:
+    if (
+        repair_plan is None
+        and repair_execution_receipt is None
+        and working_layer_summary is None
+        and residual_risk_summary is None
+        and modeling_readiness is None
+    ):
+        return None
+
+    actions = repair_plan.actions if repair_plan is not None else []
+    auto_apply_count = len([action for action in actions if not action.requires_review])
+    review_actions = [action for action in actions if action.requires_review]
+    approved_count = len(
+        [
+            entry
+            for entry in (repair_execution_receipt.entries if repair_execution_receipt is not None else [])
+            if entry.status == "applied"
+        ]
+    )
+    deferred_count = len(
+        [
+            entry
+            for entry in (repair_execution_receipt.entries if repair_execution_receipt is not None else [])
+            if entry.status == "deferred"
+        ]
+    )
+    working_layer_ready = bool(working_layer_summary and repair_execution_receipt and modeling_readiness)
+    modeling_status = modeling_readiness.status if modeling_readiness is not None else "needs_review"
+    if working_layer_ready:
+        next_action = "Continue to Module 3 and define the report."
+    elif repair_plan is not None:
+        next_action = "Review the repair recommendations and build the working layer once."
+    else:
+        next_action = "Build or retry the repair strategy before Module 3."
+
+    what_executes_now = list(
+        dict.fromkeys(
+            [
+                *(repair_execution_receipt.summary[:4] if repair_execution_receipt is not None else []),
+                *(
+                    [f"{auto_apply_count} deterministic repair{'s' if auto_apply_count != 1 else ''} can auto-apply."]
+                    if auto_apply_count > 0
+                    else []
+                ),
+                *(
+                    [f"{len(review_actions)} review-required repair{'s' if len(review_actions) != 1 else ''} need operator decisions."]
+                    if repair_execution_receipt is None and review_actions
+                    else []
+                ),
+            ]
+        )
+    )[:6]
+    residual_risks = list(
+        dict.fromkeys(
+            [
+                *(residual_risk_summary.summary[:4] if residual_risk_summary is not None else []),
+                *(
+                    [f"{item.title}: {item.description}" for item in residual_risk_summary.items[:4]]
+                    if residual_risk_summary is not None
+                    else []
+                ),
+            ]
+        )
+    )[:6]
+    check_taxonomy = list(
+        dict.fromkeys(
+            [
+                action.category.replace("_", " ").title()
+                for action in actions
+                if action.category
+            ]
+        )
+    )[:8]
+
+    return Module2RepairSummary(
+        auto_apply_count=auto_apply_count,
+        review_required_count=len(review_actions),
+        approved_count=approved_count,
+        deferred_count=deferred_count,
+        working_layer_ready=working_layer_ready,
+        modeling_readiness_status=modeling_status,
+        next_action=next_action,
+        what_executes_now=what_executes_now,
+        residual_risks=residual_risks,
+        check_taxonomy=check_taxonomy,
+    )
+
+
 class SessionStore:
     def __init__(self, settings: AppSettings) -> None:
         self.settings = settings
@@ -422,6 +618,7 @@ class SessionStore:
             "computed_report_data_json": None,
             "rendered_report_json": None,
             "refinement_history_json": "[]",
+            "report_follow_up_thread_json": "[]",
             "evaluation_results_json": None,
             "methodology_json": None,
         }
@@ -948,20 +1145,49 @@ class SessionStore:
         row, report_generation_run = self._normalize_report_generation_run_row(session_id, row)
         transform_payload = json.loads(row["transformation_log_json"] or "[]")
         transformation_log = [TransformationLogEntry.model_validate(item) for item in transform_payload]
+        state = self.get_state(session_id)
+        run_state = self._derive_run_state(row, report_generation_run=report_generation_run)
+        ingestion_preview = self._deserialize(row, "ingestion_preview")
+        profile = self._deserialize(row, "profile")
+        repair_plan = self._deserialize(row, "repair_plan")
+        repair_execution_receipt = self._deserialize(row, "repair_execution_receipt")
+        working_layer_summary = self._deserialize(row, "working_layer_summary")
+        working_layer_preview = self._deserialize(row, "working_layer_preview")
+        residual_risk_summary = self._deserialize(row, "residual_risk_summary")
+        modeling_readiness = self._deserialize(row, "modeling_readiness")
+        semantic_model = self._deserialize(row, "semantic_model")
+        report_follow_up_thread = [
+            ReportFollowUpTurn.model_validate(item)
+            for item in json.loads(row["report_follow_up_thread_json"] or "[]")
+        ]
         return SessionSnapshot(
-            session=self.get_state(session_id),
-            ingestion_preview=self._deserialize(row, "ingestion_preview"),
-            run_state=self._derive_run_state(row, report_generation_run=report_generation_run),
-            profile=self._deserialize(row, "profile"),
-            repair_plan=self._deserialize(row, "repair_plan"),
+            session=state,
+            ingestion_preview=ingestion_preview,
+            run_state=run_state,
+            readiness_summary=_build_readiness_summary(
+                state,
+                ingestion_preview=ingestion_preview,
+                profile=profile,
+                semantic_model=semantic_model,
+                run_state=run_state,
+            ),
+            profile=profile,
+            repair_plan=repair_plan,
             cleaned_dataset=self._deserialize(row, "cleaned_dataset"),
             transformation_log=transformation_log,
-            repair_execution_receipt=self._deserialize(row, "repair_execution_receipt"),
-            working_layer_summary=self._deserialize(row, "working_layer_summary"),
-            working_layer_preview=self._deserialize(row, "working_layer_preview"),
-            residual_risk_summary=self._deserialize(row, "residual_risk_summary"),
-            modeling_readiness=self._deserialize(row, "modeling_readiness"),
-            semantic_model=self._deserialize(row, "semantic_model"),
+            repair_execution_receipt=repair_execution_receipt,
+            working_layer_summary=working_layer_summary,
+            working_layer_preview=working_layer_preview,
+            repair_summary=_build_repair_summary(
+                repair_plan=repair_plan,
+                repair_execution_receipt=repair_execution_receipt,
+                working_layer_summary=working_layer_summary,
+                residual_risk_summary=residual_risk_summary,
+                modeling_readiness=modeling_readiness,
+            ),
+            residual_risk_summary=residual_risk_summary,
+            modeling_readiness=modeling_readiness,
+            semantic_model=semantic_model,
             report_intent=self._deserialize(row, "report_intent"),
             report_storyboard=self._deserialize(row, "report_storyboard"),
             report_contract=self._deserialize(row, "report_contract"),
@@ -977,6 +1203,7 @@ class SessionStore:
                 RefinementRecord.model_validate(item)
                 for item in json.loads(row["refinement_history_json"] or "[]")
             ],
+            report_follow_up_thread=report_follow_up_thread,
             evaluation_results=self._deserialize(row, "evaluation_results"),
             methodology=self._deserialize(row, "methodology"),
         )
@@ -985,6 +1212,73 @@ class SessionStore:
         row = self._reconcile_report_generation_watchdog(session_id, self.get_row(session_id))
         row, report_generation_run = self._normalize_report_generation_run_row(session_id, row)
         return self._build_report_status_snapshot(session_id, row, report_generation_run=report_generation_run)
+
+    def get_report_follow_up(self, session_id: str) -> ReportFollowUpResponse:
+        snapshot = self.get_snapshot(session_id)
+        return ReportFollowUpResponse(
+            latest_turn=snapshot.report_follow_up_thread[-1] if snapshot.report_follow_up_thread else None,
+            thread=list(snapshot.report_follow_up_thread),
+            starter_prompts=report_follow_up.default_starter_prompts(snapshot),
+        )
+
+    def submit_report_follow_up(
+        self,
+        session_id: str,
+        payload: ReportFollowUpRequest,
+    ) -> ReportFollowUpResponse:
+        snapshot = self.get_snapshot(session_id)
+        latest_turn = report_follow_up.answer_follow_up(
+            session_id=session_id,
+            question=payload.question,
+            snapshot=snapshot,
+            profile=snapshot.profile or self.get_or_build_profile(session_id),
+            semantic_model=snapshot.semantic_model or self.get_or_build_semantic_model(session_id),
+            dataframe_loader=lambda: self._load_cleaned_dataframe(session_id),
+            contract_request_builder=lambda prompt, follow_up_answers=None: self._build_report_contract_request(
+                session_id,
+                prompt=prompt,
+                follow_up_answers=follow_up_answers,
+            ),
+        )
+        thread = [*snapshot.report_follow_up_thread, latest_turn]
+        self.update_fields(
+            session_id,
+            report_follow_up_thread_json=json.dumps([turn.model_dump(mode="json") for turn in thread]),
+            methodology_json=None,
+            stage="report_follow_up_answered",
+        )
+        return ReportFollowUpResponse(
+            latest_turn=latest_turn,
+            thread=thread,
+            starter_prompts=report_follow_up.default_starter_prompts(self.get_snapshot(session_id)),
+        )
+
+    def apply_report_follow_up(
+        self,
+        session_id: str,
+        turn_id: str,
+        payload: ReportFollowUpApplyRequest,
+    ) -> SessionSnapshot:
+        snapshot = self.get_snapshot(session_id)
+        apply_result = report_follow_up.apply_edit_proposal(
+            snapshot=snapshot,
+            thread=list(snapshot.report_follow_up_thread),
+            turn_id=turn_id,
+            choice_id=payload.choice_id,
+        )
+        if apply_result.apply_route == "storyboard_update" and apply_result.storyboard_update is not None:
+            return self.adjust_report(
+                session_id,
+                apply_result.storyboard_update,
+                preserve_follow_up_thread=apply_result.thread,
+            )
+        if apply_result.apply_route == "refine" and apply_result.refinement_request is not None:
+            return self.refine_report(
+                session_id,
+                apply_result.refinement_request,
+                preserve_follow_up_thread=apply_result.thread,
+            )
+        raise ValueError("This follow-up change cannot be applied automatically.")
 
     def _hydrate_upload(
         self,
@@ -2183,22 +2477,35 @@ class SessionStore:
             follow_up_answers=follow_up_answers,
         )
 
-        existing_questions = [
-            suggestion.question
-            for suggestion in (
-                current_contract.suggested_questions
-                if current_contract is not None
-                else current_intent.suggested_questions
-                if current_intent is not None
-                else []
-            )
-            if suggestion.question.strip()
-        ]
+        visible_suggestions = (
+            current_contract.suggested_questions
+            if current_contract is not None
+            else current_intent.suggested_questions
+            if current_intent is not None
+            else []
+        )
+        current_batch_id = next(
+            (
+                suggestion.suggestion_batch_id
+                for suggestion in visible_suggestions
+                if suggestion.suggestion_batch_id
+            ),
+            None,
+        )
+        inherited_exclusions = (
+            [
+                suggestion.question
+                for suggestion in visible_suggestions
+                if suggestion.question.strip()
+            ]
+            if payload.prior_batch_id is not None and payload.prior_batch_id == current_batch_id
+            else []
+        )
         excluded_questions = list(
             dict.fromkeys(
                 [
                     *(payload.excluded_questions or []),
-                    *existing_questions,
+                    *inherited_exclusions,
                 ]
             )
         )
@@ -2244,11 +2551,17 @@ class SessionStore:
             f"Generated {len(suggestion_batch.suggestions)} grounded question opportunity"
             f"{'' if len(suggestion_batch.suggestions) == 1 else 'ies'} for Module 3."
         )
+        lineage_note = (
+            f"Regenerated a new question batch after excluding the prior suggestion batch {payload.prior_batch_id}."
+            if payload.prior_batch_id is not None and payload.prior_batch_id == current_batch_id
+            else None
+        )
         suggestion_quality_notes = list(
             dict.fromkeys(
                 [
                     *suggestion_batch.notes,
                     quality_note,
+                    *([lineage_note] if lineage_note else []),
                     *([fallback_reason] if fallback_reason else []),
                 ]
             )
@@ -2517,6 +2830,7 @@ class SessionStore:
             computed_report_data_json=None,
             rendered_report_json=None,
             refinement_history_json="[]",
+            report_follow_up_thread_json="[]",
             evaluation_results_json=None,
             methodology_json=None,
             run_state_json=self._persist_run_state(
@@ -2540,6 +2854,8 @@ class SessionStore:
         self,
         session_id: str,
         payload: ReportStoryboardUpdateRequest,
+        *,
+        preserve_follow_up_thread: list[ReportFollowUpTurn] | None = None,
     ) -> SessionSnapshot:
         snapshot = self.get_snapshot(session_id)
         storyboard = snapshot.report_storyboard
@@ -2554,17 +2870,32 @@ class SessionStore:
                 "blocks": payload.blocks or storyboard.blocks,
             }
         )
+        primary_block = next_storyboard.blocks[0] if next_storyboard.blocks else None
+        next_contract_update = {
+            "story_title": payload.story_title or contract.story_title,
+            "analysis_blocks": next_storyboard.blocks,
+            "report_mode": next_storyboard.report_mode,
+            "decision_summary": (
+                payload.decision_summary
+                if payload.decision_summary is not None
+                else contract.decision_summary
+            ),
+        }
+        if primary_block is not None:
+            next_contract_update.update(
+                {
+                    "primary_metric_kind": primary_block.metric_kind,
+                    "primary_metric_id": primary_block.metric_id,
+                    "primary_formula_hint": primary_block.formula_hint,
+                    "primary_metric_unit": primary_block.unit,
+                    "primary_measure": primary_block.primary_measure,
+                    "comparison_measure": primary_block.comparison_measure,
+                    "primary_dimension": primary_block.grouping_dimension,
+                    "primary_time_field": primary_block.time_field,
+                }
+            )
         next_contract = contract.model_copy(
-            update={
-                "story_title": payload.story_title or contract.story_title,
-                "analysis_blocks": next_storyboard.blocks,
-                "report_mode": next_storyboard.report_mode,
-                "decision_summary": (
-                    payload.decision_summary
-                    if payload.decision_summary is not None
-                    else contract.decision_summary
-                ),
-            }
+            update=next_contract_update
         )
         next_intent = (
             snapshot.report_intent.model_copy(
@@ -2575,6 +2906,11 @@ class SessionStore:
             )
             if snapshot.report_intent is not None
             else None
+        )
+        follow_up_thread_json = (
+            json.dumps([turn.model_dump(mode="json") for turn in preserve_follow_up_thread])
+            if preserve_follow_up_thread is not None
+            else "[]"
         )
         self.update_fields(
             session_id,
@@ -2587,6 +2923,7 @@ class SessionStore:
             report_plan_json=None,
             computed_report_data_json=None,
             rendered_report_json=None,
+            report_follow_up_thread_json=follow_up_thread_json,
             methodology_json=None,
             evaluation_results_json=None,
             stage="report_storyboard_updated",
@@ -3492,7 +3829,12 @@ class SessionStore:
         finally:
             _clear_report_generation_job(session_id, generation_token)
 
-    def start_report_generation(self, session_id: str) -> SessionSnapshot:
+    def start_report_generation(
+        self,
+        session_id: str,
+        *,
+        preserve_follow_up_thread: list[ReportFollowUpTurn] | None = None,
+    ) -> SessionSnapshot:
         snapshot = self.get_snapshot(session_id)
         if not snapshot.cleaned_dataset:
             raise ValueError("Approve repairs before generating a report.")
@@ -3512,6 +3854,11 @@ class SessionStore:
             computed_report_data_json=None,
             rendered_report_json=None,
             evaluation_results_json=None,
+            report_follow_up_thread_json=(
+                json.dumps([turn.model_dump(mode="json") for turn in preserve_follow_up_thread])
+                if preserve_follow_up_thread is not None
+                else "[]"
+            ),
             methodology_json=None,
             stage="report_generation_started",
         )
@@ -3548,9 +3895,22 @@ class SessionStore:
         worker.start()
         return self.get_snapshot(session_id)
 
-    def adjust_report(self, session_id: str, payload: ReportStoryboardUpdateRequest) -> SessionSnapshot:
-        self.update_report_storyboard(session_id, payload)
-        return self.start_report_generation(session_id)
+    def adjust_report(
+        self,
+        session_id: str,
+        payload: ReportStoryboardUpdateRequest,
+        *,
+        preserve_follow_up_thread: list[ReportFollowUpTurn] | None = None,
+    ) -> SessionSnapshot:
+        self.update_report_storyboard(
+            session_id,
+            payload,
+            preserve_follow_up_thread=preserve_follow_up_thread,
+        )
+        return self.start_report_generation(
+            session_id,
+            preserve_follow_up_thread=preserve_follow_up_thread,
+        )
 
     def rerun_report_quality_check(self, session_id: str) -> SessionSnapshot:
         snapshot = self.get_snapshot(session_id)
@@ -3584,7 +3944,13 @@ class SessionStore:
         self.get_or_build_methodology(session_id)
         return self.get_snapshot(session_id)
 
-    def refine_report(self, session_id: str, payload: RefinementRequest) -> SessionSnapshot:
+    def refine_report(
+        self,
+        session_id: str,
+        payload: RefinementRequest,
+        *,
+        preserve_follow_up_thread: list[ReportFollowUpTurn] | None = None,
+    ) -> SessionSnapshot:
         snapshot = self.get_snapshot(session_id)
         if not snapshot.report_contract or snapshot.report_contract.status != "confirmed":
             raise ValueError("Confirm the report contract before refining the report.")
@@ -3690,6 +4056,11 @@ class SessionStore:
                 refinement_history_json=json.dumps(
                     [entry.model_dump(mode="json") for entry in refinement_history]
                 ),
+                report_follow_up_thread_json=(
+                    json.dumps([turn.model_dump(mode="json") for turn in preserve_follow_up_thread])
+                    if preserve_follow_up_thread is not None
+                    else "[]"
+                ),
                 evaluation_results_json=None,
                 methodology_json=None,
                 stage="report_refined",
@@ -3744,6 +4115,16 @@ class SessionStore:
                 rendered_report_json=next_rendered.model_dump_json(),
                 refinement_history_json=json.dumps(
                     [entry.model_dump(mode="json") for entry in refinement_history]
+                ),
+                report_follow_up_thread_json=json.dumps(
+                    [
+                        turn.model_dump(mode="json")
+                        for turn in (
+                            preserve_follow_up_thread
+                            if preserve_follow_up_thread is not None
+                            else snapshot.report_follow_up_thread
+                        )
+                    ]
                 ),
                 evaluation_results_json=None,
                 methodology_json=None,
@@ -3832,7 +4213,7 @@ class SessionStore:
         return self.get_snapshot(session_id)
 
     def generate_report(self, session_id: str) -> SessionSnapshot:
-        return self._build_report_outputs(session_id)
+        return self.start_report_generation(session_id)
 
     def get_or_build_methodology(self, session_id: str) -> AuditMethodologySummary:
         snapshot = self.get_snapshot(session_id)

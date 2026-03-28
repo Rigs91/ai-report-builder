@@ -121,6 +121,12 @@ const filteredScenarioIds = new Set(
 test.describe.configure({ mode: "serial" });
 test.setTimeout(15 * 60 * 1000);
 
+async function gotoClassicHome(page: Page): Promise<void> {
+  await page.goto("/");
+  await expect(page.getByTestId("view-mode-classic")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("view-mode-classic").click();
+}
+
 for (const scenario of loadScenarios()) {
   test(`workflow acceptance ${scenario.scenario_id}`, async ({ page, browser }) => {
     const scenarioDirPath = path.join(outputRoot, scenario.scenario_id);
@@ -140,7 +146,7 @@ for (const scenario of loadScenarios()) {
       pdf: { ok: false, path: null, file_name: null },
     };
 
-    await page.goto("/");
+    await gotoClassicHome(page);
     await loadScenarioSource(page, scenario);
     appendProgress(progressLogPath, "dataset loaded");
     await Promise.race([

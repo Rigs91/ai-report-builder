@@ -1,0 +1,30 @@
+{
+  "scenario_id": "hc_showcase_lwbs_pattern",
+  "title": "Healthcare showcase upload - LWBS patterns",
+  "packs": ["fixture", "live", "extended"],
+  "source": {
+    "mode": "upload",
+    "path": "sample datasets/healthcare_showcase_1000.xlsx",
+    "dataset_label": "healthcare_showcase_1000.xlsx"
+  },
+  "question": "Which encounter patterns are most associated with patients leaving without being seen?",
+  "expected": {
+    "outcome": "complete",
+    "export_html": true,
+    "export_pdf": true,
+    "expected_domain": "healthcare",
+    "expected_entity": "healthcare_encounter",
+    "expected_lead_metric_ids": ["left_without_being_seen_rate"],
+    "allow_record_count_primary": false,
+    "allowed_primary_visual_kinds": [
+      "percent_stacked_bar",
+      "grouped_bar_chart",
+      "heatmap_table",
+      "horizontal_bar",
+      "funnel_chart",
+      "dot_plot"
+    ],
+    "requires_chart_capable_primary": true,
+    "expected_section_terms": ["left without being seen", "lwbs", "pattern", "patient"]
+  }
+}

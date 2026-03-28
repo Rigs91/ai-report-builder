@@ -16,7 +16,32 @@ function captureHydrationConsoleErrors(page: Page): string[] {
   return messages;
 }
 
-async function seedPersistedSession(page: Page, sessionId: string): Promise<void> {
+function captureMaximumUpdateDepthErrors(page: Page): string[] {
+  const messages: string[] = [];
+  const capture = (text: string) => {
+    if (/Maximum update depth exceeded/i.test(text)) {
+      messages.push(text);
+    }
+  };
+  page.on("console", (message) => {
+    if (message.type() === "error") {
+      capture(message.text());
+    }
+  });
+  page.on("pageerror", (error) => {
+    capture(error.message);
+  });
+  return messages;
+}
+
+async function seedPersistedSession(
+  page: Page,
+  sessionId: string,
+  stateOverrides: Partial<{
+    appViewMode: "classic" | "guided";
+    workflowStep: "upload" | "repair" | "contract" | "report";
+  }> = {},
+): Promise<void> {
   await page.addInitScript(
     ({ key, value }) => {
       window.localStorage.setItem(key, value);
@@ -25,6 +50,7 @@ async function seedPersistedSession(page: Page, sessionId: string): Promise<void
       key: "ai-first-report-builder-session",
       value: JSON.stringify({
         state: {
+          ...stateOverrides,
           sessionId,
           intentPrompt: "",
           intentBrief: null,
@@ -35,6 +61,24 @@ async function seedPersistedSession(page: Page, sessionId: string): Promise<void
       }),
     },
   );
+}
+
+async function setViewMode(page: Page, mode: "classic" | "guided"): Promise<void> {
+  await page.getByTestId(`view-mode-${mode}`).click();
+  await expect(page).toHaveURL(new RegExp(`view=${mode}`));
+}
+
+async function switchToClassicIfNeeded(page: Page): Promise<void> {
+  const classicToggle = page.getByTestId("view-mode-classic");
+  if (await classicToggle.isVisible().catch(() => false)) {
+    await setViewMode(page, "classic");
+    await expect(page.getByTestId("view-mode-classic")).toBeVisible();
+  }
+}
+
+async function gotoClassicHome(page: Page): Promise<void> {
+  await page.goto("/");
+  await switchToClassicIfNeeded(page);
 }
 
 async function openReferenceDatasetDisclosure(page: Page): Promise<void> {
@@ -130,6 +174,7 @@ async function buildWorkingLayer(page: Page, decision: "apply" | "defer" = "appl
 }
 
 async function loadDemoDatasetAndReachRepair(page: Page, datasetId: string): Promise<void> {
+  await gotoClassicHome(page);
   await openOptionalDemoDatasets(page);
   const loadButton = page.getByTestId(`load-demo-${datasetId}`);
   await expect(loadButton).toBeVisible();
@@ -295,7 +340,6 @@ async function confirmReportContractViaApi(page: Page): Promise<void> {
 }
 
 async function generateDemoReport(page: Page): Promise<Record<string, unknown>> {
-  await page.goto("/");
   await loadDemoDatasetAndReachRepair(page, "messy_operations");
 
   await buildWorkingLayer(page, "defer");
@@ -372,7 +416,7 @@ async function waitForReportGenerationToSettle(
 
 test("profile module supports focused page navigation and evidence inspection", async ({ page }) => {
   const hydrationErrors = captureHydrationConsoleErrors(page);
-  await page.goto("/");
+  await gotoClassicHome(page);
 
   await openReferenceDatasetDisclosure(page);
   await expect(page.getByRole("button", { name: /Healthcare \(Recommended\)/i })).toBeVisible();
@@ -398,6 +442,73 @@ test("profile module supports focused page navigation and evidence inspection", 
   await expect(page.getByTestId("repair-handoff-title")).toBeVisible();
   await expect(page.getByTestId("continue-to-repair-inline")).toBeEnabled();
   expect(hydrationErrors).toEqual([]);
+});
+
+test("restored repair navigation stays stable and reference navigation returns without browser back", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const currentSnapshot = structuredClone(snapshots.completeRepair);
+  const maximumUpdateDepthErrors = captureMaximumUpdateDepthErrors(page);
+
+  await seedPersistedSession(page, "session-upload", {
+    appViewMode: "classic",
+    workflowStep: "repair",
+  });
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onProfileSuccess: () => currentSnapshot,
+    onRepairPlanSuccess: () => currentSnapshot,
+    onFetchSession: () => currentSnapshot,
+    onCreateSession: () => currentSnapshot,
+  });
+
+  await page.goto("/?view=classic&step=repair&session=session-upload");
+  await expect(page).toHaveURL(/view=classic/);
+  await expect(page.getByTestId("repair-page-build")).toBeVisible({ timeout: 15_000 });
+  await expect(page).toHaveURL(/step=repair/);
+
+  await expect(page.getByTestId("open-reference-page")).toBeVisible();
+  const returnHref = "/?view=classic&step=repair&session=session-upload";
+  const referenceHref = `/reference?view=classic&step=repair&session=session-upload&return=${encodeURIComponent(returnHref)}`;
+  await page.goto(referenceHref);
+  await expect(page).toHaveURL(/\/reference\?/);
+  await expect(page.getByTestId("reference-return-to-workflow")).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("reference-return-to-workflow").click();
+
+  await expect(page).toHaveURL(/view=classic/);
+  await expect(page).toHaveURL(/step=repair/);
+  await expect(page.getByTestId("repair-page-build")).toBeVisible({ timeout: 15_000 });
+  expect(maximumUpdateDepthErrors).toEqual([]);
+});
+
+test("reference drawer returns to the same guided workflow state without browser back", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const currentSnapshot = structuredClone(snapshots.completeRepair);
+
+  await seedPersistedSession(page, "session-upload", {
+    appViewMode: "guided",
+    workflowStep: "repair",
+  });
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onProfileSuccess: () => currentSnapshot,
+    onRepairPlanSuccess: () => currentSnapshot,
+    onFetchSession: () => currentSnapshot,
+    onCreateSession: () => currentSnapshot,
+  });
+
+  await page.goto("/?view=guided&step=repair&session=session-upload");
+  await expect(page.getByTestId("guided-repair-step")).toBeVisible({ timeout: 15_000 });
+  await expect(page).toHaveURL(/view=guided/);
+  await expect(page).toHaveURL(/step=repair/);
+
+  await page.getByTestId("open-reference-drawer").click();
+  await expect(page.getByTestId("return-to-workflow-drawer")).toBeVisible({ timeout: 15_000 });
+  await page.getByTestId("return-to-workflow-drawer").click();
+
+  await expect(page.getByTestId("return-to-workflow-drawer")).toHaveCount(0);
+  await expect(page).toHaveURL(/view=guided/);
+  await expect(page).toHaveURL(/step=repair/);
+  await expect(page.getByTestId("guided-repair-step")).toBeVisible({ timeout: 15_000 });
 });
 
 test("repair module uses guided review/build/proof/download flow and hides the repair rail", async ({ page }) => {
@@ -528,7 +639,7 @@ test("repair module uses guided review/build/proof/download flow and hides the r
     },
   });
 
-  await page.goto("/");
+  await gotoClassicHome(page);
   await page.getByRole("button", { name: /Module 2\s+Fix/i }).click();
   await expect(page.getByText("Review the repair strategy")).toBeVisible();
   await expect(page.getByText("Shape the report contract")).toHaveCount(0);
@@ -795,9 +906,22 @@ test("same question diverges across executive, operational, and analyst report m
 });
 
 test("report step supports refinement, export, and evaluation", async ({ page }) => {
-  test.setTimeout(120_000);
-  const initialSnapshot = await generateDemoReport(page);
+  test.setTimeout(45_000);
+  const initialSnapshot = buildCompletedReportSnapshot();
+  await seedPersistedSession(page, "session-report-ready", {
+    appViewMode: "classic",
+    workflowStep: "report",
+  });
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => initialSnapshot,
+    onProfileSuccess: () => initialSnapshot,
+    onRepairPlanSuccess: () => initialSnapshot,
+    onFetchSession: () => initialSnapshot,
+    onCreateSession: () => initialSnapshot,
+  });
   await installCompletionRoutes(page, initialSnapshot);
+  await page.goto("/?view=classic&step=report&session=session-report-ready");
+  await expect(page.getByText("Report draft", { exact: true })).toBeVisible({ timeout: 15_000 });
   await page.getByRole("button", { name: "Adjust", exact: true }).click();
   await expect(page.getByTestId("refinement-scope")).toBeVisible();
 
@@ -856,9 +980,111 @@ test("report step supports refinement, export, and evaluation", async ({ page })
   expect(evaluationResponse.ok()).toBeTruthy();
 
   await page.getByRole("button", { name: "Report", exact: true }).click();
-  await expect(page.locator("p").filter({ hasText: /^Executive summary$/ }).first()).toBeVisible();
+  await expect(page.locator("p").filter({ hasText: /^Operational readout$/ }).first()).toBeVisible();
   await expect(page.getByText("Why this section exists", { exact: true }).first()).toBeVisible();
   await expect(page.getByText("Exports and caveats", { exact: true })).toHaveCount(0);
+});
+
+test("report follow-up beta answers bounded questions and can promote them into a new report question", async ({ page }) => {
+  test.setTimeout(45_000);
+  const initialSnapshot = buildCompletedReportSnapshot();
+  await seedPersistedSession(page, "session-report-ready", {
+    appViewMode: "classic",
+    workflowStep: "report",
+  });
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => initialSnapshot,
+    onProfileSuccess: () => initialSnapshot,
+    onRepairPlanSuccess: () => initialSnapshot,
+    onFetchSession: () => initialSnapshot,
+    onCreateSession: () => initialSnapshot,
+  });
+  await installCompletionRoutes(page, initialSnapshot);
+  await page.goto("/?view=classic&step=report&session=session-report-ready");
+  await expect(page.getByText("Report draft", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Ask / Explore", exact: true }).click();
+  await expect(page.getByTestId("report-follow-up-panel")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("follow-up-starter-which-queue-needs-the-next-escalation")).toBeVisible();
+
+  const followUpResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/sessions/") &&
+      response.url().includes("/report-follow-up") &&
+      response.request().method() === "POST",
+  );
+  await page
+    .getByTestId("report-follow-up-input")
+    .fill("Which queue needs the next escalation based on the current backlog and SLA risk?");
+  await page.getByTestId("submit-report-follow-up").click();
+  const followUpResponse = await followUpResponsePromise;
+  expect(followUpResponse.ok()).toBeTruthy();
+
+  await expect(page.getByText("Answered from dataset", { exact: true })).toBeVisible();
+  await expect(page.getByText("Queue B is carrying the highest combined open backlog and overdue SLA pressure.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Metric: backlog_sla_pressure", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use as new report question", exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "Use as new report question", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Define the report" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("contract-question-prompt")).toHaveValue(
+    "Which queue should the next report compare for backlog and SLA pressure?",
+  );
+});
+
+test("report follow-up beta can apply a structured visual edit from the same thread", async ({ page }) => {
+  test.setTimeout(45_000);
+  const initialSnapshot = buildCompletedReportSnapshot();
+  await seedPersistedSession(page, "session-report-follow-up-edit", {
+    appViewMode: "classic",
+    workflowStep: "report",
+  });
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => initialSnapshot,
+    onProfileSuccess: () => initialSnapshot,
+    onRepairPlanSuccess: () => initialSnapshot,
+    onFetchSession: () => initialSnapshot,
+    onCreateSession: () => initialSnapshot,
+  });
+  await installCompletionRoutes(page, initialSnapshot);
+  await page.goto("/?view=classic&step=report&session=session-report-follow-up-edit");
+  await expect(page.getByText("Report draft", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Ask / Explore", exact: true }).click();
+  await expect(page.getByTestId("report-follow-up-panel")).toBeVisible({ timeout: 15_000 });
+
+  const followUpResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/sessions/") &&
+      response.url().includes("/report-follow-up") &&
+      response.request().method() === "POST",
+  );
+  await page.getByTestId("report-follow-up-input").fill("Change the visual for visualization 1.");
+  await page.getByTestId("submit-report-follow-up").click();
+  const followUpResponse = await followUpResponsePromise;
+  expect(followUpResponse.ok()).toBeTruthy();
+
+  await expect(page.getByText("Actionable report edit", { exact: true })).toBeVisible();
+  await expect(page.getByText("Choose a validated replacement visual for Section 1.", { exact: true })).toBeVisible();
+  await expect(page.getByTestId(/follow-up-edit-proposal-turn-/)).toBeVisible();
+
+  const applyResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/sessions/") &&
+      response.url().includes("/report-follow-up/") &&
+      response.url().includes("/apply") &&
+      response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Box Plot", exact: true }).click();
+  const applyResponse = await applyResponsePromise;
+  expect(applyResponse.ok()).toBeTruthy();
+
+  await expect(page.getByText("Report draft", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("button", { name: "Ask / Explore", exact: true }).click();
+  await expect(page.getByTestId("report-follow-up-panel")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Applied", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Applied Box Plot through Ask / Explore.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Report regeneration started in the background.", { exact: true })).toBeVisible();
 });
 
 test("report generation resumes in background after reload and survives session refresh hiccups", async ({ page }) => {
@@ -1061,7 +1287,7 @@ test("report generation resumes in background after reload and survives session 
     await json(route, runningSnapshot);
   });
 
-  await page.goto("/");
+  await gotoClassicHome(page);
   await page.getByRole("button", { name: /Module 4\s+Plan \/ Report \/ Refine/i }).click();
   await expect(page.getByText("AI report generation is running")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("Background watch", { exact: true })).toBeVisible();
@@ -1252,7 +1478,7 @@ test("report generation shows lease recovery instead of spinning forever", async
     await json(route, runningSnapshot);
   });
 
-  await page.goto("/");
+  await gotoClassicHome(page);
   await page.getByRole("button", { name: /Module 4\s+Plan \/ Report \/ Refine/i }).click();
   await expect(page.getByText("AI report generation is running")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("Recovering", { exact: true })).toBeVisible({ timeout: 10_000 });
@@ -1272,7 +1498,7 @@ test("upload flow still supports custom CSV files", async ({ page }) => {
     "data.csv",
   );
 
-  await page.goto("/");
+  await gotoClassicHome(page);
   await page.getByLabel("Choose dataset").setInputFiles(dataset);
   await expect(page.getByRole("button", { name: /Module 2\s+Fix/i })).toBeVisible({ timeout: 30_000 });
   await Promise.race([
@@ -1291,6 +1517,7 @@ test("xlsx upload recovers from profile failure and retries with workbook contex
   const snapshots = buildMockSnapshots();
   let shouldFailProfile = true;
   let currentSnapshot: Record<string, unknown> = structuredClone(snapshots.upload);
+  const maximumUpdateDepthErrors = captureMaximumUpdateDepthErrors(page);
 
   await installMockWorkflowRoutes(page, {
     currentSnapshot: () => currentSnapshot,
@@ -1307,7 +1534,7 @@ test("xlsx upload recovers from profile failure and retries with workbook contex
     profileFailure: () => shouldFailProfile,
   });
 
-  await page.goto("/");
+  await gotoClassicHome(page);
   await openReferenceDatasetDisclosure(page);
   await expect(page.getByRole("button", { name: /Healthcare \(Recommended\)/i })).toBeVisible();
 
@@ -1327,6 +1554,10 @@ test("xlsx upload recovers from profile failure and retries with workbook contex
   await page.getByTestId("retry-profile").click();
   await expect(page.getByTestId("repair-page-strategy")).toBeVisible();
   await expect(page.getByRole("button", { name: /Module 2\s+Fix/i })).toBeVisible();
+  await page.getByRole("button", { name: /Module 2\s+Fix/i }).click();
+  await expect(page.getByTestId("repair-page-strategy")).toBeVisible();
+  await expect(page).toHaveURL(/step=repair/);
+  expect(maximumUpdateDepthErrors).toEqual([]);
 });
 
 test("repair strategist blocked flow exposes module-local retry state", async ({ page }) => {
@@ -1349,7 +1580,7 @@ test("repair strategist blocked flow exposes module-local retry state", async ({
     repairPlanFailure: () => shouldFailRepairPlan,
   });
 
-  await page.goto("/");
+  await gotoClassicHome(page);
   const repairPlanFailureResponse = page.waitForResponse(
     (response) =>
       response.url().includes("/api/sessions/") &&
@@ -1392,7 +1623,7 @@ test("cold start restores the prior session but lands on Module 1 without hydrat
     onCreateSession: () => currentSnapshot,
   });
 
-  await page.goto("/");
+  await gotoClassicHome(page);
 
   await expect(page.getByLabel("Choose dataset")).toBeVisible();
   await expect(page.getByRole("button", { name: /Module 3\s+Define Report/i })).toBeDisabled();
@@ -1418,7 +1649,7 @@ test("reload with partial module 2 proof keeps module 3 locked", async ({ page }
     onCreateSession: () => currentSnapshot,
   });
 
-  await page.goto("/");
+  await gotoClassicHome(page);
   await page.getByRole("button", { name: /Module 2\s+Fix/i }).click();
   await page.getByTestId("repair-page-proof_preview").click();
   await expect(page.getByText("Grouped change receipts", { exact: true })).toBeVisible();
@@ -1475,7 +1706,7 @@ test("working-layer residual risks render duplicate low-confidence notes without
     onCreateSession: () => currentSnapshot,
   });
 
-  await page.goto("/");
+  await gotoClassicHome(page);
   await page.getByRole("button", { name: /Module 2\s+Fix/i }).click();
   await page.getByTestId("repair-page-working_layer").click();
 
@@ -1487,8 +1718,106 @@ test("working-layer residual risks render duplicate low-confidence notes without
   expect(duplicateKeyErrors).toEqual([]);
 });
 
+test("guided report keeps trust accessible when the report is blocked without a rendered draft", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const blockedSnapshot = buildConfirmedContractSnapshot(
+    buildDraftContractSnapshot(buildSemanticSnapshot(structuredClone(snapshots.completeRepair)), {
+      prompt: "Show the current backlog risk and explain why report generation was blocked.",
+    }),
+  ) as Record<string, unknown>;
+
+  blockedSnapshot.session = {
+    ...(asRecord(blockedSnapshot.session) ?? {}),
+    session_id: "session-report-blocked",
+    stage: "report_ready",
+  };
+  blockedSnapshot.run_state = {
+    module: "report",
+    status: "blocked",
+    progress_phase: "Report generation blocked",
+    last_error: "Report QC blocked export because the generated narrative stayed too shallow.",
+    retry_hint: "Review trust details, then regenerate after revising the report definition.",
+    detail: ["A deterministic QC block prevented export and draft publication."],
+  };
+  blockedSnapshot.report_generation_run = {
+    status: "blocked",
+    current_stage: "repairing_plan",
+    started_at: "2026-03-27T05:00:00Z",
+    completed_at: "2026-03-27T05:01:20Z",
+    active_operation: "repairing_plan",
+    watchdog_status: "blocked",
+    stale_reason: "Recovery exhausted",
+  };
+  blockedSnapshot.report_quality_check = {
+    verdict: "fail",
+    score: 0.42,
+    summary: ["The draft was blocked before export because the report quality gates failed."],
+    export_blocked: true,
+    auto_fixes_applied: [],
+    checks: [
+      {
+        check_id: "narrative-depth",
+        title: "Narrative quality",
+        verdict: "fail",
+        summary: "The draft did not provide a decision-grade explanation.",
+        detail: "The narrative never moved beyond a generic summary, so the draft was blocked.",
+        fix_suggestion: "Revise the report definition or regenerate with a clearer operator question.",
+      },
+    ],
+  };
+  blockedSnapshot.methodology = {
+    deterministic_boundary: ["Only confirmed working-layer-safe fields were used."],
+    report_qc_summary: ["The report was blocked before export because the narrative quality check failed."],
+    formula_drilldown: ["Open incidents = SUM(open_incidents) grouped by queue."],
+  };
+  blockedSnapshot.rendered_report = null;
+  blockedSnapshot.computed_report_data = null;
+  blockedSnapshot.report_brief = null;
+  blockedSnapshot.report_plan = {
+    generated_at: "2026-03-27T04:58:00Z",
+    archetype: "Operational Monitoring View",
+    report_mode: "operational",
+    story_title: "Queue risk watch",
+    story_subtitle: "Blocked before export by report QC.",
+    narrative_goals: [],
+    assumptions: [],
+    sections: [],
+  };
+
+  await seedPersistedSession(page, "session-report-blocked");
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => blockedSnapshot,
+    onProfileSuccess: () => blockedSnapshot,
+    onRepairPlanSuccess: () => blockedSnapshot,
+    onFetchSession: () => blockedSnapshot,
+    onCreateSession: () => blockedSnapshot,
+  });
+  await page.route(/\/api\/sessions\/session-report-blocked\/methodology$/, async (route) => {
+    await json(route, blockedSnapshot);
+  });
+
+  await page.goto("/?view=guided&step=report&session=session-report-blocked");
+  const guidedReportStep = page.getByTestId("guided-report-step");
+  await expect(guidedReportStep).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByTestId("guided-report-view-trust")).toBeVisible();
+  await expect(page.getByTestId("trust-canvas")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Report QC verdict", { exact: true })).toBeVisible();
+  await expect(page.getByText("Blocked", { exact: true })).toBeVisible();
+  await expect(
+    page.getByText("The report was blocked before export because the narrative quality check failed.", { exact: true }),
+  ).toBeVisible();
+});
+
 async function installCompletionRoutes(page: Page, initialSnapshot: Record<string, unknown>) {
   let mockedSnapshot = structuredClone(initialSnapshot);
+  let followUpThread = asObjectArray(mockedSnapshot.report_follow_up_thread);
+  let pendingSettledSnapshot: Record<string, unknown> | null = null;
+  let reportPollsBeforeSettle = 0;
+  const starterPrompts = [
+    "Which queue needs the next escalation?",
+    "What changed most since the prior reporting window?",
+    "Should this become a new report question?",
+  ];
   const initialReportQualityCheck = asRecord(mockedSnapshot.report_quality_check);
   const initialRenderedReport = asRecord(mockedSnapshot.rendered_report);
 
@@ -1676,6 +2005,366 @@ async function installCompletionRoutes(page: Page, initialSnapshot: Record<strin
     await json(route, mockedSnapshot);
   });
 
+  await page.route(/\/api\/sessions\/[^/]+\/report-status$/, async (route) => {
+    if (reportPollsBeforeSettle > 0) {
+      reportPollsBeforeSettle -= 1;
+      await json(route, mockedSnapshot);
+      return;
+    }
+    if (pendingSettledSnapshot) {
+      mockedSnapshot = pendingSettledSnapshot;
+      pendingSettledSnapshot = null;
+    }
+    await json(route, mockedSnapshot);
+  });
+
+  await page.route(/\/api\/sessions\/[^/]+$/, async (route) => {
+    if (reportPollsBeforeSettle > 0) {
+      reportPollsBeforeSettle -= 1;
+      await json(route, mockedSnapshot);
+      return;
+    }
+    if (pendingSettledSnapshot) {
+      mockedSnapshot = pendingSettledSnapshot;
+      pendingSettledSnapshot = null;
+    }
+    await json(route, mockedSnapshot);
+  });
+
+  await page.route(/\/api\/sessions\/[^/]+\/report-follow-up$/, async (route) => {
+    if (route.request().method() === "GET") {
+      await json(route, {
+        latest_turn: followUpThread.length > 0 ? followUpThread[followUpThread.length - 1] : null,
+        thread: followUpThread,
+        starter_prompts: starterPrompts,
+      });
+      return;
+    }
+
+    const payload = JSON.parse(route.request().postData() ?? "{}") as { question?: string };
+    const question = payload.question ?? "";
+    const normalizedQuestion = question.toLowerCase();
+    const nextTurn = normalizedQuestion.includes("escalation")
+      ? {
+          turn_id: `turn-${followUpThread.length + 1}`,
+          question,
+          answer: "Queue B is carrying the highest combined open backlog and overdue SLA pressure.",
+          outcome: "answered_from_dataset",
+          source_classification: "dataset_query",
+          evidence: [
+            {
+              label: "Metric: backlog_sla_pressure",
+              source_type: "computed_report_data",
+              source_ref: "metrics.backlog_sla_pressure",
+            },
+            {
+              label: "Dimension: queue",
+              source_type: "semantic_model",
+              source_ref: "fields.queue",
+            },
+          ],
+          used_dataset_query: true,
+          suggested_actions: [
+            {
+              action: "new_question",
+              label: "Use as new report question",
+              prompt: "Which queue should the next report compare for backlog and SLA pressure?",
+            },
+          ],
+          provider: "openai",
+          model: "gpt-5.4-mini",
+          created_at: "2026-03-27T06:05:00Z",
+        }
+      : normalizedQuestion.includes("change the visual")
+        ? {
+            turn_id: `turn-${followUpThread.length + 1}`,
+            question,
+            answer: "Choose a validated replacement visual for Section 1. Pick one of the grounded options below so the change can be applied safely.",
+            outcome: "actionable_report_edit",
+            source_classification: "actionable_report_edit",
+            evidence: [
+              {
+                label: "Section 1",
+                source_type: "rendered_report",
+                source_ref: "queue-risk",
+              },
+              {
+                label: "Current storyboard",
+                source_type: "rendered_report",
+                source_ref: "Queue risk watch",
+              },
+            ],
+            used_dataset_query: false,
+            suggested_actions: [],
+            edit_proposal: {
+              intent: "change_visual",
+              state: "needs_input",
+              summary: "Choose a validated replacement visual for Section 1.",
+              rationale: "These alternatives are grounded in the current computed section payload.",
+              apply_route: "storyboard_update",
+              requires_regeneration: true,
+              targets: [
+                {
+                  block_id: "queue-risk",
+                  block_ordinal: 1,
+                  block_title: "Queue risk concentration",
+                },
+              ],
+              preview_summary: [
+                "Section 1 can swap to a different validated visual without changing the report question.",
+              ],
+              choices: [
+                {
+                  choice_id: "queue-risk:box_plot",
+                  label: "Box Plot",
+                  detail: "Use Box Plot for Section 1.",
+                  apply_route: "storyboard_update",
+                  requires_regeneration: true,
+                },
+                {
+                  choice_id: "queue-risk:matrix_table",
+                  label: "Matrix Table",
+                  detail: "Use Matrix Table for Section 1.",
+                  apply_route: "storyboard_update",
+                  requires_regeneration: true,
+                },
+              ],
+            },
+            provider: "openai",
+            model: "gpt-5.4-mini",
+            created_at: "2026-03-27T06:05:00Z",
+          }
+        : normalizedQuestion.includes("4th part") || normalizedQuestion.includes("storyboard") || normalizedQuestion.includes("longer")
+          ? {
+              turn_id: `turn-${followUpThread.length + 1}`,
+              question,
+              answer: "Add a supported Section 2 to extend the storyboard. Pick one of the grounded options below so the change can be applied safely.",
+              outcome: "actionable_report_edit",
+              source_classification: "actionable_report_edit",
+              evidence: [
+                {
+                  label: "Current storyboard",
+                  source_type: "rendered_report",
+                  source_ref: "Queue risk watch",
+                },
+              ],
+              used_dataset_query: false,
+              suggested_actions: [],
+              edit_proposal: {
+                intent: "add_section",
+                state: "needs_input",
+                summary: "Add a supported Section 2 to extend the storyboard.",
+                rationale: "These options lengthen the report without changing the current report question beyond its safe scope.",
+                apply_route: "storyboard_update",
+                requires_regeneration: true,
+                preview_summary: [
+                  "The report can safely add one supporting section tied to the current backlog and SLA story.",
+                ],
+                choices: [
+                  {
+                    choice_id: "add-trend-section",
+                    label: "Add Section 2: trend over opened_at",
+                    detail: "Adds a time-based extension of the current primary metric.",
+                    apply_route: "storyboard_update",
+                    requires_regeneration: true,
+                  },
+                  {
+                    choice_id: "add-evidence-section",
+                    label: "Add Section 2: evidence appendix",
+                    detail: "Adds a supporting evidence-oriented section tied to the current report scope.",
+                    apply_route: "storyboard_update",
+                    requires_regeneration: true,
+                  },
+                ],
+              },
+              provider: "openai",
+              model: "gpt-5.4-mini",
+              created_at: "2026-03-27T06:05:00Z",
+            }
+          : {
+              turn_id: `turn-${followUpThread.length + 1}`,
+              question,
+              answer: "This follow-up stays grounded in the current report, but it should become a separate report question.",
+              outcome: "requires_report_revision",
+              source_classification: "revision_request",
+              evidence: [
+                {
+                  label: "Scope exceeded current report",
+                  source_type: "report_brief",
+                  source_ref: "executive_thesis",
+                },
+              ],
+              used_dataset_query: false,
+              suggested_actions: [
+                {
+                  action: "new_question",
+                  label: "Use as new report question",
+                  prompt: "Which queue should the next report compare for backlog and SLA pressure?",
+                },
+              ],
+              provider: "openai",
+              model: "gpt-5.4-mini",
+              created_at: "2026-03-27T06:05:00Z",
+            };
+
+    followUpThread = [...followUpThread, nextTurn];
+    mockedSnapshot = {
+      ...mockedSnapshot,
+      report_follow_up_thread: followUpThread,
+    };
+
+    await json(route, {
+      latest_turn: nextTurn,
+      thread: followUpThread,
+      starter_prompts: starterPrompts,
+    });
+  });
+
+  await page.route(/\/api\/sessions\/[^/]+\/report-follow-up\/[^/]+\/apply$/, async (route) => {
+    const payload = JSON.parse(route.request().postData() ?? "{}") as { choice_id?: string | null };
+    const turnId = route.request().url().split("/").slice(-2)[0];
+    const turnIndex = followUpThread.findIndex((turn) => String(turn.turn_id) === turnId);
+    expect(turnIndex).toBeGreaterThanOrEqual(0);
+    const currentTurn = { ...followUpThread[turnIndex] };
+    const proposal = asRecord(currentTurn.edit_proposal) ?? {};
+    const choices = asObjectArray(proposal.choices);
+    const selectedChoice = payload.choice_id
+      ? (asRecord(choices.find((choice) => String(asRecord(choice)?.choice_id) === payload.choice_id)) ?? null)
+      : (asRecord(choices[0]) ?? null);
+    const appliedLabel = typeof selectedChoice?.label === "string" ? selectedChoice.label : "Requested change";
+    const chosenVisualKind =
+      typeof payload.choice_id === "string" && payload.choice_id.includes(":")
+        ? payload.choice_id.split(":").pop() ?? null
+        : null;
+
+    const updatedTurn = {
+      ...currentTurn,
+      answer: `${appliedLabel} is ready to apply. The change has been sent to report regeneration.`,
+      applied_at: "2026-03-27T06:07:00Z",
+      applied_via: typeof selectedChoice?.apply_route === "string" ? selectedChoice.apply_route : "storyboard_update",
+      applied_summary: [
+        `Applied ${appliedLabel} through Ask / Explore.`,
+        "Report regeneration started in the background.",
+      ],
+      edit_proposal: {
+        ...proposal,
+        state: "ready",
+        choices: [],
+        preview_summary: [
+          typeof selectedChoice?.detail === "string" ? selectedChoice.detail : `Apply ${appliedLabel}.`,
+          ...(Array.isArray(proposal.preview_summary) ? proposal.preview_summary : []),
+        ],
+      },
+    };
+
+    followUpThread = followUpThread.map((turn, index) => (index === turnIndex ? updatedTurn : turn));
+
+    const storyboard = asRecord(mockedSnapshot.report_storyboard);
+    const storyboardBlocks = asObjectArray(storyboard?.blocks).map((block) => ({ ...block }));
+    if (storyboardBlocks.length > 0 && chosenVisualKind) {
+      storyboardBlocks[0] = {
+        ...storyboardBlocks[0],
+        recommended_visual: chosenVisualKind,
+        selection_reason: `Ask / Explore applied ${appliedLabel} to Section 1.`,
+      };
+    }
+
+    const renderedReport = asRecord(mockedSnapshot.rendered_report);
+    const renderedBlocks = asObjectArray(renderedReport?.blocks).map((block) => ({ ...block }));
+    if (renderedBlocks.length > 1) {
+      const body = asRecord(renderedBlocks[1].body);
+      renderedBlocks[1] = {
+        ...renderedBlocks[1],
+        body: {
+          ...(body ?? {}),
+          paragraphs: [
+            `Ask / Explore applied ${appliedLabel} to Section 1.`,
+            "The regenerated report kept the current queue-risk thesis while updating the presentation choice.",
+          ],
+        },
+      };
+    }
+
+    const runningSnapshot: Record<string, unknown> = {
+      ...mockedSnapshot,
+      report_follow_up_thread: followUpThread,
+      report_storyboard: storyboard
+        ? {
+            ...storyboard,
+            blocks: storyboardBlocks,
+          }
+        : mockedSnapshot.report_storyboard,
+      report_generation_run: {
+        status: "running",
+        current_stage: "interpreting_storyboard",
+        detail: ["Regenerating the report after an Ask / Explore change."],
+        preferred_provider: "openai",
+        preferred_model: "gpt-5.4-mini",
+        effective_provider: "openai",
+        effective_model: "gpt-5.4-mini",
+        started_at: "2026-03-27T06:07:00Z",
+      },
+      run_state: {
+        ...(asRecord(mockedSnapshot.run_state) ?? {}),
+        module: "report",
+        status: "running",
+        progress_phase: "Interpreting storyboard",
+        last_error: null,
+        retry_hint: "Report regeneration is running in the background.",
+      },
+      session: {
+        ...(asRecord(mockedSnapshot.session) ?? {}),
+        stage: "report_generation_started",
+      },
+    };
+
+    const settledSnapshot: Record<string, unknown> = {
+      ...runningSnapshot,
+      report_generation_run: {
+        status: "complete",
+        current_stage: "complete",
+        detail: ["Ask / Explore change applied and the report was regenerated."],
+        preferred_provider: "openai",
+        preferred_model: "gpt-5.4-mini",
+        effective_provider: "openai",
+        effective_model: "gpt-5.4-mini",
+        started_at: "2026-03-27T06:07:00Z",
+        completed_at: "2026-03-27T06:07:03Z",
+      },
+      run_state: {
+        ...(asRecord(runningSnapshot.run_state) ?? {}),
+        status: "complete",
+        progress_phase: null,
+        retry_hint: null,
+      },
+      rendered_report: {
+        ...(renderedReport ?? {}),
+        revision_count: Number(renderedReport?.revision_count ?? 0) + 1,
+        blocks: renderedBlocks,
+      },
+      methodology: buildMethodologySnapshot({
+        snapshot: {
+          ...runningSnapshot,
+          rendered_report: {
+            ...(renderedReport ?? {}),
+            revision_count: Number(renderedReport?.revision_count ?? 0) + 1,
+            blocks: renderedBlocks,
+          },
+        },
+        refinementInstruction: latestRefinementInstruction(mockedSnapshot),
+        exportArtifacts: asObjectArray(asRecord(mockedSnapshot.rendered_report)?.export_artifacts),
+        evaluationSummary: stringArray(asRecord(mockedSnapshot.evaluation_results)?.summary),
+        evaluationOutcomes: asObjectArray(asRecord(mockedSnapshot.evaluation_results)?.outcomes),
+      }),
+    };
+
+    mockedSnapshot = runningSnapshot;
+    pendingSettledSnapshot = settledSnapshot;
+    reportPollsBeforeSettle = 1;
+
+    await json(route, runningSnapshot);
+  });
+
   await page.route(/\/api\/sessions\/[^/]+\/methodology$/, async (route) => {
     await json(route, mockedSnapshot);
   });
@@ -1779,6 +2468,15 @@ async function installMockWorkflowRoutes(
     snapshotOverride = buildDraftContractSnapshot(buildSemanticSnapshot(activeSnapshot()), {
       prompt,
       followUpAnswers,
+    });
+    await json(route, snapshotOverride);
+  });
+
+  await page.route(/\/api\/sessions\/[^/]+\/report-suggestions$/, async (route) => {
+    const payload = JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>;
+    const prompt = typeof payload.prompt === "string" ? payload.prompt : "";
+    snapshotOverride = buildDraftContractSnapshot(buildSemanticSnapshot(activeSnapshot()), {
+      prompt,
     });
     await json(route, snapshotOverride);
   });
@@ -2241,6 +2939,76 @@ function buildDraftContractSnapshot(
   const followUpAnswers = {
     [followUpQuestion]: String(options?.followUpAnswers?.[followUpQuestion] ?? ""),
   };
+  const suggestedQuestions = [
+    {
+      question: "Which queue is carrying the most open incidents right now, and how fast is that backlog growing?",
+      why_it_matters: "This isolates the queue creating the most operational pressure before the SLA risk becomes widespread.",
+      default_report_mode: "operational",
+      default_analysis_type: "monitoring",
+      default_story_title: "Queue backlog and SLA watch",
+      default_decision_summary: "Identify which queue needs intervention first.",
+      evidence_metric_id: "open_incidents",
+      primary_metric_id: "open_incidents",
+      primary_metric_kind: "count",
+      evidence_fields: ["queue", "opened_at", "open_incidents"],
+      candidate_visual_families: ["line_chart", "grouped_bar_chart"],
+      uses_derived_metric: false,
+      grounding_confidence: "high",
+      reportability_score: 0.94,
+      suggestion_batch_id: "mock-incident-batch",
+    },
+    {
+      question: "Where is SLA breach risk rising fastest, and which severity bands are driving it?",
+      why_it_matters: "This shows whether the problem is broad backlog growth or a concentrated SLA problem in high-risk work.",
+      default_report_mode: "analyst",
+      default_analysis_type: "diagnostic",
+      default_story_title: "Escalating SLA pressure by severity",
+      default_decision_summary: "Pinpoint the severity mix driving breach risk.",
+      evidence_metric_id: "breach_rate",
+      primary_metric_id: "breach_rate",
+      primary_metric_kind: "rate",
+      evidence_fields: ["queue", "severity", "breach_rate"],
+      candidate_visual_families: ["heatmap", "grouped_bar_chart"],
+      uses_derived_metric: false,
+      grounding_confidence: "high",
+      reportability_score: 0.91,
+      suggestion_batch_id: "mock-incident-batch",
+    },
+    {
+      question: "What changed this week in incident backlog, and which queue needs an immediate staffing or routing response?",
+      why_it_matters: "This frames the data around near-term operational action instead of passive monitoring.",
+      default_report_mode: "operational",
+      default_analysis_type: "trend",
+      default_story_title: "Weekly backlog intervention watch",
+      default_decision_summary: "Determine where to intervene this week.",
+      evidence_metric_id: "open_incidents",
+      primary_metric_id: "open_incidents",
+      primary_metric_kind: "count",
+      evidence_fields: ["opened_at", "queue", "open_incidents"],
+      candidate_visual_families: ["line_chart", "waterfall"],
+      uses_derived_metric: false,
+      grounding_confidence: "medium",
+      reportability_score: 0.88,
+      suggestion_batch_id: "mock-incident-batch",
+    },
+    {
+      question: "Which queue combines the largest backlog with the weakest SLA performance for leadership review?",
+      why_it_matters: "This converts the same operational data into a leadership-level risk summary with a clear escalation focus.",
+      default_report_mode: "executive",
+      default_analysis_type: "comparison",
+      default_story_title: "Queue risk summary for leadership",
+      default_decision_summary: "Highlight the queue with the worst combined backlog and SLA risk.",
+      evidence_metric_id: "breach_rate",
+      primary_metric_id: "breach_rate",
+      primary_metric_kind: "rate",
+      evidence_fields: ["queue", "open_incidents", "breach_rate"],
+      candidate_visual_families: ["bullet_chart", "grouped_bar_chart"],
+      uses_derived_metric: false,
+      grounding_confidence: "medium",
+      reportability_score: 0.86,
+      suggestion_batch_id: "mock-incident-batch",
+    },
+  ];
 
   return {
     ...snapshot,
@@ -2268,6 +3036,7 @@ function buildDraftContractSnapshot(
       ],
       strategy_provider: "ollama",
       strategy_model: "phi4:14b",
+      suggested_questions: suggestedQuestions,
     },
     report_storyboard: {
       status: "draft",
@@ -2314,6 +3083,7 @@ function buildDraftContractSnapshot(
       strategy_model: "phi4:14b",
       quality_notes: ["Drafted from working-layer-safe fields only.", "Queue and time were selected because the prompt is operational."],
       raw_prompt: prompt,
+      suggested_questions: suggestedQuestions,
     },
     intent_brief: {
       business_question: "Where is incident backlog growing, and which queue carries the highest SLA risk?",
@@ -2555,6 +3325,225 @@ function buildModeVariant(
         : mode === "operational"
           ? "Operational thesis: the report emphasizes current bottlenecks and execution pressure."
           : "Analyst thesis: the report expands the evidence path, caveats, and driver hypotheses.",
+  };
+}
+
+function buildCompletedReportSnapshot(): Record<string, unknown> {
+  const snapshots = buildMockSnapshots();
+  const baseSnapshot = buildConfirmedContractSnapshot(
+    buildDraftContractSnapshot(buildSemanticSnapshot(structuredClone(snapshots.completeRepair)), {
+      prompt: "Which queue needs intervention first based on backlog and SLA risk?",
+    }),
+  );
+  const reportPlan = {
+    generated_at: "2026-03-27T06:00:00Z",
+    archetype: "Operational Monitoring View",
+    report_mode: "operational",
+    story_title: "Queue risk watch",
+    story_subtitle: "Track the queues with the highest combined backlog and SLA pressure.",
+    narrative_goals: ["Surface the queue that needs escalation first."],
+    assumptions: ["Backlog and SLA counts were computed from the cleaned working layer."],
+    sections: [
+      {
+        section_id: "queue-risk",
+        title: "Queue risk concentration",
+        section_type: "comparison",
+        question_answered: "Which queue currently carries the most combined backlog and SLA pressure?",
+      },
+    ],
+  };
+  const reportBrief = {
+    generated_at: "2026-03-27T06:00:03Z",
+    report_mode: "operational",
+    executive_thesis: "Queue B is the clearest intervention target because it combines the largest backlog with the highest overdue SLA load.",
+    audience_summary: "Operations leaders need to reallocate staffing toward Queue B before backlog spillover worsens.",
+    executive_summary: [
+      "Queue B has the largest combined backlog and overdue SLA pressure in the current reporting window.",
+      "Queue A is elevated but materially below Queue B on both open volume and overdue work.",
+    ],
+    sections: [
+      {
+        section_id: "queue-risk",
+        title: "Queue risk concentration",
+        why_this_section_exists: "This section shows which queue needs escalation first and why the recommendation is grounded.",
+        narrative_paragraphs: [
+          "Queue B is carrying the highest combined backlog and overdue SLA pressure in the current window.",
+          "The gap versus Queue A is large enough that the next staffing or routing intervention should focus on Queue B first.",
+        ],
+        insight_claims: [
+          "Queue B has the largest backlog_sla_pressure score in the cleaned working layer.",
+          "Queue A is the second-highest queue, but the gap is not close enough to justify split escalation.",
+        ],
+        audience_fit: "strong",
+        relevance_score: 0.93,
+        metric_focus: ["backlog_sla_pressure"],
+      },
+    ],
+    what_the_data_says: ["Queue B is the highest-risk queue in the current snapshot."],
+    what_it_suggests: ["Escalate Queue B before Queue A to reduce overdue spillover."],
+    why_it_matters_now: ["Current SLA misses are concentrated enough that delaying intervention increases near-term breach risk."],
+    insight_claims: ["Queue B remains the highest-risk queue after working-layer cleanup."],
+  };
+  const computedReportData = {
+    metrics: [
+      {
+        name: "backlog_sla_pressure",
+        value: 184,
+        unit: "tickets",
+        context: "Open backlog plus overdue SLA count for the current reporting window.",
+        aggregation: "sum",
+        valid_row_count: 84,
+        excluded_row_count: 0,
+      },
+      {
+        name: "queue_b_overdue_rate",
+        value: 0.37,
+        unit: "percentage",
+        context: "Share of Queue B work currently overdue against SLA.",
+        aggregation: "average",
+        valid_row_count: 42,
+        excluded_row_count: 0,
+      },
+    ],
+    sections: [
+      {
+        section_id: "queue-risk",
+        title: "Queue risk concentration",
+        section_type: "comparison",
+        question_answered: "Which queue currently carries the most combined backlog and SLA pressure?",
+        why_this_section_exists: "This section identifies where the next escalation should land.",
+        metrics: [
+          {
+            name: "backlog_sla_pressure",
+            value: 184,
+            unit: "tickets",
+          },
+        ],
+        visuals: [
+          {
+            visual_id: "queue-risk-primary",
+            kind: "grouped_bar_chart",
+            title: "Queue backlog vs overdue SLA",
+            is_selected: true,
+            supports_chart: true,
+            visual_rationale: "A grouped bar chart compares open backlog and overdue SLA counts across queues without collapsing the two signals.",
+            columns: ["queue", "open_backlog", "overdue_sla"],
+            rows: [
+              { queue: "Queue B", open_backlog: 112, overdue_sla: 72 },
+              { queue: "Queue A", open_backlog: 91, overdue_sla: 41 },
+              { queue: "Queue C", open_backlog: 58, overdue_sla: 19 },
+            ],
+          },
+          {
+            visual_id: "queue-risk-table",
+            kind: "matrix_table",
+            title: "Queue evidence table",
+            supports_chart: false,
+            columns: ["queue", "open_backlog", "overdue_sla", "pressure_score"],
+            rows: [
+              { queue: "Queue B", open_backlog: 112, overdue_sla: 72, pressure_score: 184 },
+              { queue: "Queue A", open_backlog: 91, overdue_sla: 41, pressure_score: 132 },
+              { queue: "Queue C", open_backlog: 58, overdue_sla: 19, pressure_score: 77 },
+            ],
+          },
+        ],
+        evidence_rows: [
+          { queue: "Queue B", open_backlog: 112, overdue_sla: 72, pressure_score: 184 },
+          { queue: "Queue A", open_backlog: 91, overdue_sla: 41, pressure_score: 132 },
+        ],
+      },
+    ],
+    caveats: ["The comparison reflects the current working-layer snapshot, not a forecast."],
+  };
+  const reportQualityCheck = {
+    verdict: "warn",
+    score: 0.88,
+    summary: ["The draft is grounded and exportable, with a warning to review queue staffing assumptions."],
+    issues: [],
+    auto_fixes_applied: [],
+    export_blocked: false,
+  };
+  const renderedReport = {
+    title_text: "Queue risk watch",
+    subtitle: "Operational view of the queues with the highest combined backlog and SLA pressure.",
+    archetype: "Operational Monitoring View",
+    report_mode: "operational",
+    export_ready: true,
+    revision_count: 1,
+    template_variant: "operational-briefing",
+    blocks: [
+      {
+        block_id: "report-summary",
+        kind: "summary",
+        body: {
+          paragraphs: [
+            "Queue B is carrying the highest combined backlog and overdue SLA pressure.",
+            "The gap versus Queue A is large enough that the next intervention should focus on Queue B first.",
+          ],
+        },
+      },
+      {
+        block_id: "report-section-queue-risk",
+        kind: "section_summary",
+        body: {
+          paragraphs: [
+            "Queue B is the highest-risk queue in the current window.",
+            "Queue A remains elevated but does not currently warrant the first escalation.",
+          ],
+        },
+      },
+    ],
+    export_artifacts: [],
+  };
+
+  const snapshot: Record<string, unknown> = {
+    ...baseSnapshot,
+    session: {
+      ...(asRecord(baseSnapshot.session) ?? {}),
+      session_id: "session-report-ready",
+      stage: "report_generated",
+    },
+    run_state: {
+      module: "report",
+      status: "completed",
+      progress_phase: "Report generated",
+      detail: ["The report draft is available for review."],
+      last_error: null,
+      retry_hint: null,
+    },
+    report_generation_run: {
+      status: "completed",
+      current_stage: "rendering_report",
+      active_operation: "rendering_report",
+      started_at: "2026-03-27T06:00:00Z",
+      completed_at: "2026-03-27T06:00:08Z",
+      preferred_provider: "openai",
+      preferred_model: "gpt-5.4-mini",
+      effective_provider: "openai",
+      effective_model: "gpt-5.4-mini",
+      detail: ["Background generation completed successfully."],
+      watchdog_status: "healthy",
+      stale_reason: null,
+    },
+    report_plan: reportPlan,
+    report_brief: reportBrief,
+    computed_report_data: computedReportData,
+    report_quality_check: reportQualityCheck,
+    rendered_report: renderedReport,
+    refinement_history: [],
+    evaluation_results: null,
+    report_follow_up_thread: [],
+  };
+
+  return {
+    ...snapshot,
+    methodology: buildMethodologySnapshot({
+      snapshot,
+      refinementInstruction: null,
+      exportArtifacts: [],
+      evaluationSummary: [],
+      evaluationOutcomes: [],
+    }),
   };
 }
 

@@ -17,7 +17,14 @@ import {
 } from "lucide-react";
 
 import { formatNumber, formatPercent, sentenceCase } from "@/lib/format";
-import type { DatasetProfile, DemoDatasetInfo, IngestionPreview, ModuleIssue, RunState } from "@/lib/types";
+import type {
+  DatasetProfile,
+  DemoDatasetInfo,
+  IngestionPreview,
+  Module1ReadinessSummary,
+  ModuleIssue,
+  RunState,
+} from "@/lib/types";
 
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
@@ -27,10 +34,11 @@ import { InfoHint } from "./ui/info-hint";
 type ProfilePage = "overview" | "fields" | "risks" | "handoff";
 type FieldFilter = "all" | "risky" | "ambiguous" | "measure" | "time" | "candidate_key";
 
-interface UploadStepProps {
+export interface UploadStepProps {
   profile?: DatasetProfile | null;
   ingestionPreview?: IngestionPreview | null;
   runState?: RunState | null;
+  readinessSummary?: Module1ReadinessSummary | null;
   moduleIssue?: ModuleIssue | null;
   isBusy: boolean;
   uploadName?: string | null;

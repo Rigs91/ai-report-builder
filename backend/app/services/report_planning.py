@@ -451,7 +451,7 @@ def _recommended_visual(
     time_field: str | None,
     breakout_dimension: str | None = None,
 ) -> str:
-    selected_visual, _, _, _, _ = report_visual_registry.resolve_visual_selection(
+    selection = report_visual_registry.resolve_visual_selection(
         preferred_kind="line_chart" if analysis_type == "trend" else None,
         proposed_candidates=None,
         question=question,
@@ -463,7 +463,7 @@ def _recommended_visual(
         breakout_dimension=breakout_dimension,
         top_n=None,
     )
-    return selected_visual
+    return selection.selected_kind
 
 
 def _synthesized_block(
@@ -479,16 +479,8 @@ def _synthesized_block(
     breakout_dimension: str | None = None,
     selection_reason: str,
 ) -> StoryboardBlock:
-    return StoryboardBlock(
-        block_id=block_id,
-        title=title,
-        question_answered=question_answered,
-        primary_measure=primary_measure,
-        comparison_measure=comparison_measure if comparison_measure != primary_measure else None,
-        grouping_dimension=grouping_dimension,
-        time_field=time_field,
-        breakout_dimension=breakout_dimension,
-        recommended_visual=_recommended_visual(
+    selection = report_visual_registry.resolve_visual_selection(
+        preferred_kind=_recommended_visual(
             analysis_type=analysis_type,
             question=question_answered,
             primary_measure=primary_measure,
@@ -497,7 +489,7 @@ def _synthesized_block(
             time_field=time_field,
             breakout_dimension=breakout_dimension,
         ),
-        visual_candidates=report_visual_registry.default_visual_candidates(
+        proposed_candidates=report_visual_registry.default_visual_candidates(
             question=question_answered,
             metric_kind="raw",
             primary_measure=primary_measure,
@@ -507,7 +499,30 @@ def _synthesized_block(
             breakout_dimension=breakout_dimension,
             top_n=None,
         ),
-        selection_reason=selection_reason,
+        question=question_answered,
+        metric_kind="raw",
+        primary_measure=primary_measure,
+        comparison_measure=comparison_measure,
+        grouping_dimension=grouping_dimension,
+        time_field=time_field,
+        breakout_dimension=breakout_dimension,
+        top_n=None,
+    )
+    return StoryboardBlock(
+        block_id=block_id,
+        title=title,
+        question_answered=question_answered,
+        primary_measure=primary_measure,
+        comparison_measure=comparison_measure if comparison_measure != primary_measure else None,
+        grouping_dimension=grouping_dimension,
+        time_field=time_field,
+        breakout_dimension=breakout_dimension,
+        recommended_visual=selection.selected_kind,
+        visual_candidates=selection.curated_candidates,
+        curated_validated_visuals=selection.curated_candidates,
+        advanced_validated_visuals=selection.advanced_candidates,
+        selection_reason=f"{selection_reason} {selection.reason}".strip(),
+        visual_validation_notes=selection.validation_notes,
         status="confirmed",
     )
 
@@ -823,9 +838,11 @@ def _visual_spec_from_candidate(
         filters=list(block.filters),
         visual_rationale=candidate.reason or block.selection_reason,
         visual_candidates=list(block.visual_candidates),
+        curated_validated_visuals=list(block.curated_validated_visuals or block.visual_candidates),
+        advanced_validated_visuals=list(block.advanced_validated_visuals),
         selected_visual=report_visual_registry.normalize_visual_kind(selected_kind),
         stack_mode="percent" if visual_kind == "percent_stacked_bar" else "stacked" if visual_kind in {"stacked_bar_chart", "stacked_area_chart"} else None,
-        orientation="horizontal" if visual_kind in {"horizontal_bar", "lollipop_chart"} else "vertical",
+        orientation="horizontal" if visual_kind in {"horizontal_bar", "lollipop_chart", "butterfly_chart"} else "vertical",
         sort_key=_primary_metric_label(block, semantic_model),
         visual_selection_reason=candidate.reason or block.selection_reason,
         validation_status=validation_status,
@@ -843,7 +860,7 @@ def _visual_spec_from_candidate(
 
 
 def _visual_specs_for_block(block: StoryboardBlock, semantic_model: SemanticModel) -> tuple[list[VisualSpec], str]:
-    candidates = list(block.visual_candidates)
+    candidates = list(block.curated_validated_visuals or block.visual_candidates)
     if not candidates:
         candidates = report_visual_registry.default_visual_candidates(
             question=block.question_answered,
@@ -855,6 +872,10 @@ def _visual_specs_for_block(block: StoryboardBlock, semantic_model: SemanticMode
             breakout_dimension=block.breakout_dimension,
             top_n=block.top_n,
         )
+    curated_kinds = {
+        report_visual_registry.normalize_visual_kind(candidate.kind)
+        for candidate in (block.curated_validated_visuals or candidates)
+    }
 
     deduped = []
     seen: set[str] = set()
@@ -890,12 +911,16 @@ def _visual_specs_for_block(block: StoryboardBlock, semantic_model: SemanticMode
             0 if report_visual_registry.normalize_visual_kind(candidate.kind) == selected_kind else 1,
             0 if getattr(candidate, "supports_chart", False) else 1,
         ),
-    )[:3]
+    )[:4]
     visuals = [
         _visual_spec_from_candidate(
             block,
             semantic_model,
-            candidate,
+            candidate.model_copy(
+                update={
+                    "tier": "curated" if report_visual_registry.normalize_visual_kind(candidate.kind) in curated_kinds else "advanced",
+                }
+            ),
             selected_kind=selected_kind,
             is_selected=report_visual_registry.normalize_visual_kind(candidate.kind) == selected_kind,
         )
@@ -950,7 +975,7 @@ def _secondary_section_for_comparison(
         comparison=True,
         preferred_aggregation="average",
     )
-    visual_kind, visual_candidates, visual_reason, _, _ = report_visual_registry.resolve_visual_selection(
+    selection = report_visual_registry.resolve_visual_selection(
         preferred_kind="horizontal_bar" if block.grouping_dimension else "standard_table",
         proposed_candidates=report_visual_registry.default_visual_candidates(
             question=comparison_question,
@@ -973,11 +998,14 @@ def _secondary_section_for_comparison(
     )
     candidate_block = block.model_copy(
         update={
-            "recommended_visual": visual_kind,
-            "visual_candidates": visual_candidates,
+            "recommended_visual": selection.selected_kind,
+            "visual_candidates": selection.curated_candidates,
+            "curated_validated_visuals": selection.curated_candidates,
+            "advanced_validated_visuals": selection.advanced_candidates,
             "selection_reason": (
-                f"{_humanize(comparison_measure)} is safer as its own distribution-style section than as a summed comparison KPI. {visual_reason}"
+                f"{_humanize(comparison_measure)} is safer as its own distribution-style section than as a summed comparison KPI. {selection.reason}"
             ).strip(),
+            "visual_validation_notes": selection.validation_notes,
             "comparison_measure": None,
             "primary_measure": comparison_measure,
             "breakout_dimension": None,
@@ -995,7 +1023,9 @@ def _secondary_section_for_comparison(
             f"The prompt implied a secondary {_humanize(comparison_measure)} angle. It is more meaningful as its own section than as a comparison KPI."
         ),
         selected_visual=selected_visual,
-        visual_candidates=list(visual_candidates),
+        visual_candidates=list(selection.curated_candidates),
+        curated_validated_visuals=list(selection.curated_candidates),
+        advanced_validated_visuals=list(selection.advanced_candidates),
         visual_selection_reason=candidate_block.selection_reason,
         metrics=[metric],
         visuals=visuals,
@@ -1031,9 +1061,12 @@ def build_report_plan(
     normalized_blocks: list[StoryboardBlock] = []
     fallback_reason: str | None = None
     for block in blocks:
-        visual_kind, visual_candidates, visual_reason, visual_validation_status, visual_validation_notes = report_visual_registry.resolve_visual_selection(
+        selection = report_visual_registry.resolve_visual_selection(
             preferred_kind=block.recommended_visual,
-            proposed_candidates=block.visual_candidates,
+            proposed_candidates=[
+                *(block.curated_validated_visuals or block.visual_candidates),
+                *block.advanced_validated_visuals,
+            ],
             question=_question_context(block, report_intent),
             metric_kind=block.metric_kind,
             primary_measure=block.primary_measure,
@@ -1043,17 +1076,20 @@ def build_report_plan(
             breakout_dimension=block.breakout_dimension,
             top_n=block.top_n,
         )
-        if visual_validation_status == "fallback":
+        if selection.status == "fallback":
             fallback_reason = (
                 fallback_reason
-                or f"One or more storyboard visuals were downgraded for safety: {' '.join(visual_validation_notes[:2])}"
+                or f"One or more storyboard visuals were downgraded for safety: {' '.join(selection.validation_notes[:2])}"
             )
         normalized_blocks.append(
             block.model_copy(
                 update={
-                    "recommended_visual": visual_kind,
-                    "visual_candidates": visual_candidates,
-                    "selection_reason": f"{block.selection_reason} {visual_reason}".strip(),
+                    "recommended_visual": selection.selected_kind,
+                    "visual_candidates": selection.curated_candidates,
+                    "curated_validated_visuals": selection.curated_candidates,
+                    "advanced_validated_visuals": selection.advanced_candidates,
+                    "selection_reason": f"{block.selection_reason} {selection.reason}".strip(),
+                    "visual_validation_notes": selection.validation_notes,
                 }
             )
         )
@@ -1136,6 +1172,8 @@ def build_report_plan(
                 semantic_group=semantic_group,
                 selected_visual=selected_visual,
                 visual_candidates=list(block.visual_candidates),
+                curated_validated_visuals=list(block.curated_validated_visuals or block.visual_candidates),
+                advanced_validated_visuals=list(block.advanced_validated_visuals),
                 visual_selection_reason=block.selection_reason,
                 metrics=metrics,
                 visuals=visuals,

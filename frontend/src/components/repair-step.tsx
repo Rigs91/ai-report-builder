@@ -18,6 +18,7 @@ import { formatNumber, formatPercent, sentenceCase } from "@/lib/format";
 import type {
   CleanedDatasetVersion,
   DataQualityRepairPlan,
+  Module2RepairSummary,
   ModuleIssue,
   ReadinessDecision,
   RepairAction,
@@ -38,18 +39,20 @@ import { InfoHint } from "./ui/info-hint";
 type RepairPage = "strategy" | "review_decisions" | "build" | "proof_preview" | "working_layer";
 type RepairDecision = RepairActionDecision;
 
-interface RepairStepProps {
+export interface RepairStepProps {
   repairPlan?: DataQualityRepairPlan | null;
   cleanedDataset?: CleanedDatasetVersion | null;
   repairExecutionReceipt?: RepairExecutionReceipt | null;
   workingLayerSummary?: WorkingLayerSummary | null;
   workingLayerPreview?: WorkingLayerPreview | null;
+  repairSummary?: Module2RepairSummary | null;
   residualRiskSummary?: ResidualRiskSummary | null;
   modelingReadiness?: ReadinessDecision | null;
   moduleIssue?: ModuleIssue | null;
   repairDecisions: Record<string, RepairDecision>;
   isBusy: boolean;
   isActive: boolean;
+  preferredPage?: RepairPage;
   onSetRepairDecision: (actionId: string, decision: RepairDecision) => void;
   onApprove: () => Promise<void>;
   onLoadWorkingLayerPreview?: (filters: {
@@ -60,6 +63,7 @@ interface RepairStepProps {
   onDownloadWorkingLayer?: () => Promise<void>;
   onRetryRepairPlan?: () => Promise<void>;
   onContinue?: () => void;
+  onOpenProofExplorer?: () => void;
 }
 
 const PRE_BUILD_PAGES: Array<{ id: RepairPage; label: string }> = [
@@ -150,6 +154,7 @@ export function RepairStep({
   repairDecisions,
   isBusy,
   isActive,
+  preferredPage,
   onSetRepairDecision,
   onApprove,
   onLoadWorkingLayerPreview,
@@ -163,7 +168,7 @@ export function RepairStep({
   const hasAnyExecutionArtifacts = Boolean(
     cleanedDataset || repairExecutionReceipt || workingLayerSummary || residualRiskSummary || modelingReadiness,
   );
-  const [page, setPage] = useState<RepairPage>(hasAnyExecutionArtifacts ? "proof_preview" : "strategy");
+  const [page, setPage] = useState<RepairPage>(preferredPage ?? (hasAnyExecutionArtifacts ? "proof_preview" : "strategy"));
   const previewArtifactKey = `${workingLayerPreview?.cleaned_dataset_version_id ?? "none"}:${workingLayerPreview?.generated_at ?? "none"}`;
   const [previewUiState, setPreviewUiState] = useState<{
     artifactKey: string;

@@ -14,6 +14,7 @@ from app.models.contracts import (
     MetricSpec,
     ReportFilterSelection,
     ReportPlan,
+    SectionActionCapabilities,
     SectionSpec,
     SemanticModel,
     VisualSpec,
@@ -100,6 +101,113 @@ def _apply_filters(dataframe: pl.DataFrame, filters: list[ReportFilterSelection]
             .is_in(list(allowed))
         )
     return filtered
+
+
+def _visual_family(kind: str | None) -> str:
+    normalized = report_visual_registry.normalize_visual_kind(kind)
+    return str(report_visual_registry.VISUAL_REGISTRY.get(normalized, {}).get("family") or "table")
+
+
+def _matching_benchmark_policy(
+    semantic_model: SemanticModel,
+    *,
+    metric_key: str | None,
+    metric_id: str | None,
+    metric_name: str | None,
+) -> object | None:
+    candidates = {_normalized_text(value) for value in (metric_key, metric_id, metric_name) if value}
+    for policy in semantic_model.benchmark_policies:
+        if _normalized_text(policy.metric_key) in candidates or _normalized_text(policy.metric_label) in candidates:
+            return policy
+    return None
+
+
+def _section_metric_shape(primary_visual: ComputedVisualData | None) -> str:
+    if primary_visual is None:
+        return "unknown"
+    family = _visual_family(primary_visual.kind)
+    if family == "kpi":
+        return "scalar"
+    if family == "trend":
+        return "trend"
+    if family == "distribution":
+        return "distribution"
+    if family == "composition":
+        return "composition"
+    if family == "relationship":
+        return "relationship"
+    if family == "process":
+        return "process"
+    if family == "table":
+        return "table"
+    if family == "comparison":
+        return "multi_series" if primary_visual.series_key else "ranked"
+    return "unknown"
+
+
+def _section_action_capabilities(
+    *,
+    semantic_model: SemanticModel,
+    metrics: list[ComputedMetric],
+    visuals: list[ComputedVisualData],
+    primary_visual: ComputedVisualData | None,
+) -> SectionActionCapabilities:
+    current_visual = primary_visual or (visuals[0] if visuals else None)
+    metric = metrics[0] if metrics else None
+    families: list[str] = []
+    for candidate in [
+        *([current_visual] if current_visual is not None else []),
+        *[
+            choice
+            for visual in visuals
+            for choice in [*visual.curated_validated_visuals, *visual.advanced_validated_visuals]
+        ],
+    ]:
+        family = _visual_family(getattr(candidate, "kind", None))
+        if family and family not in families:
+            families.append(family)
+    has_visual_benchmark = any(
+        bool(visual.target_key or visual.lower_bound_key or visual.upper_bound_key)
+        for visual in visuals
+    )
+    policy = _matching_benchmark_policy(
+        semantic_model,
+        metric_key=metric.metric_key if metric is not None else None,
+        metric_id=metric.metric_id if metric is not None else None,
+        metric_name=metric.name if metric is not None else None,
+    )
+    benchmark_status = "unsupported"
+    threshold_source = "none"
+    notes: list[str] = []
+    if has_visual_benchmark:
+        benchmark_status = "available"
+        threshold_source = "computed_visual"
+        notes.append("This section already carries computed target or bound values.")
+    elif policy is not None:
+        benchmark_status = policy.status
+        threshold_source = "semantic_policy" if policy.status == "available" else "user_input"
+        if policy.target_hint:
+            notes.append(policy.target_hint)
+        notes.append(policy.rationale)
+    metric_shape = _section_metric_shape(current_visual)
+    traffic_light_status = benchmark_status if metric_shape == "scalar" else "unsupported"
+    if metric_shape != "scalar":
+        notes.append("Traffic-light presentation only applies cleanly to scalar KPI sections.")
+    elif traffic_light_status == "needs_input":
+        notes.append("Traffic-light presentation is valid, but an explicit threshold policy is still required.")
+    elif traffic_light_status == "unsupported":
+        notes.append("No defensible threshold or benchmark policy is available for traffic-light presentation.")
+    return SectionActionCapabilities(
+        metric_shape=metric_shape,  # type: ignore[arg-type]
+        current_visual_kind=current_visual.kind if current_visual is not None else None,
+        current_visual_family=_visual_family(current_visual.kind) if current_visual is not None else None,
+        supported_visual_families=families,
+        supports_cosmetic_visual_swap=bool(current_visual is not None and metric_shape in {"scalar", "ranked", "multi_series", "trend", "distribution", "composition", "relationship", "process"}),
+        benchmark_status=benchmark_status,  # type: ignore[arg-type]
+        threshold_policy_source=threshold_source,  # type: ignore[arg-type]
+        traffic_light_status=traffic_light_status,  # type: ignore[arg-type]
+        capability_notes=notes[:4],
+    )
 
 
 def _derived_metric_row_values(dataframe: pl.DataFrame, metric_spec: MetricSpec) -> tuple[list[float | None], int, int]:
@@ -756,7 +864,7 @@ def _visual_payload_for_spec(dataframe: pl.DataFrame, visual: VisualSpec, sectio
                 "stack_mode": "stacked" if visual_kind == "stacked_area_chart" else None,
                 "time_grain": "day",
             }
-    if visual_kind in {"horizontal_bar", "bar_chart", "grouped_bar_chart", "stacked_bar_chart", "percent_stacked_bar", "lollipop_chart", "dot_plot", "dumbbell_chart", "donut_chart", "treemap", "ranked_table"} and grouping and grouping in dataframe.columns:
+    if visual_kind in {"horizontal_bar", "bar_chart", "grouped_bar_chart", "stacked_bar_chart", "percent_stacked_bar", "lollipop_chart", "dot_plot", "dumbbell_chart", "butterfly_chart", "donut_chart", "treemap", "ranked_table"} and grouping and grouping in dataframe.columns:
         rows = _dimension_rows(
             dataframe,
             grouping,
@@ -769,7 +877,7 @@ def _visual_payload_for_spec(dataframe: pl.DataFrame, visual: VisualSpec, sectio
             "x_key": "label",
             "y_keys": [key for key in (rows[0].keys() if rows else []) if key != "label"],
             "stack_mode": "percent" if visual_kind == "percent_stacked_bar" else "stacked" if visual_kind == "stacked_bar_chart" else None,
-            "orientation": "horizontal" if visual_kind == "horizontal_bar" else "vertical",
+            "orientation": "horizontal" if visual_kind in {"horizontal_bar", "butterfly_chart"} else "vertical",
             "top_n": visual.top_n or visual.limit,
         }
         return payload
@@ -858,7 +966,7 @@ def _visual_payload_for_spec(dataframe: pl.DataFrame, visual: VisualSpec, sectio
     return {"rows": rows, "x_key": next(iter(rows[0].keys()), "label") if rows else "label", "y_keys": []}
 
 
-def _compute_section(section: SectionSpec, dataframe: pl.DataFrame) -> ComputedSectionData:
+def _compute_section(section: SectionSpec, dataframe: pl.DataFrame, semantic_model: SemanticModel) -> ComputedSectionData:
     scoped_frame = _apply_filters(dataframe, section.visuals[0].filters if section.visuals else [])
     metrics: list[ComputedMetric] = []
     visuals: list[ComputedVisualData] = []
@@ -906,6 +1014,8 @@ def _compute_section(section: SectionSpec, dataframe: pl.DataFrame) -> ComputedS
                 supports_table=visual_spec.supports_table or report_visual_registry.supports_table(visual_spec.kind),
                 is_selected=visual_spec.is_selected,
                 visual_candidates=list(visual_spec.visual_candidates),
+                curated_validated_visuals=list(visual_spec.curated_validated_visuals or visual_spec.visual_candidates),
+                advanced_validated_visuals=list(visual_spec.advanced_validated_visuals),
                 rows=rows,
             )
         )
@@ -930,6 +1040,12 @@ def _compute_section(section: SectionSpec, dataframe: pl.DataFrame) -> ComputedS
     top_segment_label, top_segment_value = _top_segment(primary_visual)
     trend_direction = _trend_direction(primary_visual)
     notable_comparisons = _notable_comparisons(primary_visual)
+    action_capabilities = _section_action_capabilities(
+        semantic_model=semantic_model,
+        metrics=metrics,
+        visuals=visuals,
+        primary_visual=primary_visual,
+    )
     exclusions = [
         *(
             [f"{metrics[0].excluded_row_count} rows were excluded from the primary metric."]
@@ -976,6 +1092,7 @@ def _compute_section(section: SectionSpec, dataframe: pl.DataFrame) -> ComputedS
             ],
             limit=8,
         ),
+        action_capabilities=action_capabilities,
     )
 
 
@@ -984,7 +1101,7 @@ def build_computed_report_data(
     semantic_model: SemanticModel,
     dataframe: pl.DataFrame,
 ) -> ComputedReportData:
-    sections = [_compute_section(section, dataframe) for section in plan.sections]
+    sections = [_compute_section(section, dataframe, semantic_model) for section in plan.sections]
     primary_question = _plan_primary_question(plan)
     count_question = report_contract_planner._is_count_or_volume_question(primary_question)
     hero_section_types = {"hero_kpi", "primary_analysis", "trend", "ranked_comparison"}

@@ -1,0 +1,33 @@
+{
+  "scenario_id": "hc_showcase_los_overall",
+  "title": "Healthcare showcase upload - overall length of stay",
+  "packs": ["fixture", "live", "extended"],
+  "source": {
+    "mode": "upload",
+    "path": "sample datasets/healthcare_showcase_1000.xlsx",
+    "dataset_label": "healthcare_showcase_1000.xlsx"
+  },
+  "question": "How long are patients staying overall, and which facilities are carrying the longest stays?",
+  "expected": {
+    "outcome": "complete",
+    "export_html": true,
+    "export_pdf": true,
+    "expected_domain": "healthcare",
+    "expected_entity": "healthcare_encounter",
+    "expected_lead_metric_ids": ["ed_length_of_stay"],
+    "allow_record_count_primary": false,
+    "allowed_primary_visual_kinds": [
+      "kpi_card",
+      "kpi_trend",
+      "line_chart",
+      "multi_line_chart",
+      "area_chart",
+      "run_chart",
+      "calendar_heatmap",
+      "horizontal_bar",
+      "grouped_bar_chart"
+    ],
+    "requires_chart_capable_primary": true,
+    "expected_section_terms": ["stay", "length of stay", "los", "facility"]
+  }
+}

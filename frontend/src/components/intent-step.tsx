@@ -40,6 +40,7 @@ const VISUAL_OPTIONS: RecommendedVisual[] = [
   "lollipop_chart",
   "dot_plot",
   "dumbbell_chart",
+  "butterfly_chart",
   "line_chart",
   "multi_line_chart",
   "area_chart",
@@ -120,7 +121,7 @@ export interface ReportContractConfirmPayload {
   blocks?: StoryboardBlock[];
 }
 
-interface ReportContractStepProps {
+export interface ReportContractStepProps {
   semanticModel?: SemanticModel | null;
   reportIntent?: ReportIntent | null;
   reportStoryboard?: ReportStoryboard | null;

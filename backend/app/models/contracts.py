@@ -50,6 +50,7 @@ MetricEligibility = Literal["eligible", "restricted", "disallowed"]
 MetricSemanticValidity = Literal["valid", "warn", "invalid"]
 SectionSurface = Literal["report", "trust"]
 VisualValidationStatus = Literal["validated", "fallback", "unsupported", "failed"]
+VisualChoiceTier = Literal["curated", "advanced"]
 ReportVisualKind = Literal[
     "kpi_card",
     "multi_kpi_panel",
@@ -66,6 +67,7 @@ ReportVisualKind = Literal[
     "lollipop_chart",
     "dot_plot",
     "dumbbell_chart",
+    "butterfly_chart",
     "line_chart",
     "multi_line_chart",
     "area_chart",
@@ -117,6 +119,59 @@ ReportGenerationStage = Literal[
 QualityCheckVerdict = Literal["pass", "warn", "fail"]
 AiModuleKey = Literal["module2", "module3", "module4"]
 TrendDirection = Literal["up", "down", "flat", "mixed", "unknown"]
+ReportFollowUpOutcome = Literal[
+    "answered_from_report",
+    "answered_from_dataset",
+    "actionable_report_edit",
+    "requires_report_revision",
+    "unsupported",
+]
+ReportFollowUpIntentLane = Literal["explain", "analyze", "edit_presentation", "edit_analysis", "unsupported"]
+ReportFollowUpScope = Literal["report_only", "current_cleaned_dataset", "requires_new_report", "unsupported"]
+ReportFollowUpPersistence = Literal["none", "answer_only", "proposal_pending", "applied"]
+ReportFollowUpTruthSource = Literal[
+    "rendered_report",
+    "computed_report",
+    "methodology",
+    "bounded_dataset_query",
+    "semantic_model",
+    "unsupported",
+]
+ReportFollowUpMaterialChangeLevel = Literal["none", "cosmetic", "analytical", "structural"]
+ReportFollowUpConsequence = Literal["no_report_change", "proposal_only", "will_regenerate", "needs_new_report"]
+ReportFollowUpEvidenceSource = Literal[
+    "report_brief",
+    "rendered_report",
+    "computed_report_data",
+    "report_quality_check",
+    "methodology",
+    "semantic_model",
+    "dataset_query",
+]
+ReportFollowUpSourceClassification = Literal[
+    "report_context",
+    "dataset_query",
+    "actionable_report_edit",
+    "revision_request",
+    "unsupported",
+]
+ReportFollowUpPromotionAction = Literal["report_revision", "new_question", "new_section"]
+ReportFollowUpEditIntent = Literal[
+    "change_visual",
+    "add_section",
+    "remove_section",
+    "reorder_section",
+    "retitle_section",
+    "change_report_mode",
+    "change_focus",
+    "change_grouping",
+    "change_metric",
+    "change_time_grain",
+    "change_narrative_tone",
+    "change_report_length",
+]
+ReportFollowUpEditState = Literal["ready", "needs_input", "blocked"]
+ReportFollowUpApplyRoute = Literal["storyboard_update", "refine", "new_question"]
 
 
 class DataIssue(StrictModel):
@@ -695,6 +750,18 @@ class DerivedMetricDefinition(StrictModel):
     exclusion_rules: list[str] = Field(default_factory=list)
 
 
+SemanticBenchmarkPolicyStatus = Literal["available", "needs_input", "unsupported"]
+
+
+class SemanticBenchmarkPolicy(StrictModel):
+    metric_key: str
+    metric_label: str
+    benchmark_family: str
+    status: SemanticBenchmarkPolicyStatus = "unsupported"
+    target_hint: str | None = None
+    rationale: str
+
+
 class SemanticModel(StrictModel):
     title: str = "SemanticModel"
     session_id: str
@@ -706,6 +773,9 @@ class SemanticModel(StrictModel):
     time_fields: list[SemanticField] = Field(default_factory=list)
     kpi_candidates: list[KPIRegistryCandidate] = Field(default_factory=list)
     derived_metrics: list[DerivedMetricDefinition] = Field(default_factory=list)
+    concept_aliases: dict[str, list[str]] = Field(default_factory=dict)
+    benchmark_policies: list[SemanticBenchmarkPolicy] = Field(default_factory=list)
+    supportability_notes: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     generated_at: str = Field(default_factory=utc_now_iso)
@@ -721,6 +791,8 @@ class VisualChoiceCandidate(StrictModel):
     kind: ReportVisualKind
     reason: str
     confidence: ConfidenceLevel = "medium"
+    tier: VisualChoiceTier = "curated"
+    validation_rationale: str | None = None
     renderer_family: str | None = None
     supports_chart: bool = False
     supports_table: bool = False
@@ -744,7 +816,10 @@ class StoryboardBlock(StrictModel):
     filters: list[ReportFilterSelection] = Field(default_factory=list)
     recommended_visual: ReportVisualKind
     visual_candidates: list[VisualChoiceCandidate] = Field(default_factory=list)
+    curated_validated_visuals: list[VisualChoiceCandidate] = Field(default_factory=list)
+    advanced_validated_visuals: list[VisualChoiceCandidate] = Field(default_factory=list)
     selection_reason: str
+    visual_validation_notes: list[str] = Field(default_factory=list)
     status: StoryboardBlockStatus = "draft"
 
 
@@ -920,6 +995,8 @@ class VisualSpec(StrictModel):
     filters: list[ReportFilterSelection] = Field(default_factory=list)
     visual_rationale: str | None = None
     visual_candidates: list[VisualChoiceCandidate] = Field(default_factory=list)
+    curated_validated_visuals: list[VisualChoiceCandidate] = Field(default_factory=list)
+    advanced_validated_visuals: list[VisualChoiceCandidate] = Field(default_factory=list)
     selected_visual: ReportVisualKind | None = None
     series_key: str | None = None
     size_key: str | None = None
@@ -958,6 +1035,8 @@ class SectionSpec(StrictModel):
     semantic_group: str | None = None
     selected_visual: ReportVisualKind | None = None
     visual_candidates: list[VisualChoiceCandidate] = Field(default_factory=list)
+    curated_validated_visuals: list[VisualChoiceCandidate] = Field(default_factory=list)
+    advanced_validated_visuals: list[VisualChoiceCandidate] = Field(default_factory=list)
     visual_selection_reason: str | None = None
     metrics: list[MetricSpec] = Field(default_factory=list)
     visuals: list[VisualSpec] = Field(default_factory=list)
@@ -1033,11 +1112,41 @@ class ComputedVisualData(StrictModel):
     validation_status: VisualValidationStatus = "validated"
     validation_notes: list[str] = Field(default_factory=list)
     visual_candidates: list[VisualChoiceCandidate] = Field(default_factory=list)
+    curated_validated_visuals: list[VisualChoiceCandidate] = Field(default_factory=list)
+    advanced_validated_visuals: list[VisualChoiceCandidate] = Field(default_factory=list)
     renderer_family: str | None = None
     supports_chart: bool = False
     supports_table: bool = False
     is_selected: bool = False
     rows: list[dict[str, Any]] = Field(default_factory=list)
+
+
+ReportSectionMetricShape = Literal[
+    "scalar",
+    "ranked",
+    "multi_series",
+    "trend",
+    "distribution",
+    "composition",
+    "relationship",
+    "process",
+    "table",
+    "unknown",
+]
+ReportSectionCapabilityAvailability = Literal["available", "needs_input", "unsupported"]
+ThresholdPolicySource = Literal["computed_visual", "semantic_policy", "user_input", "none"]
+
+
+class SectionActionCapabilities(StrictModel):
+    metric_shape: ReportSectionMetricShape = "unknown"
+    current_visual_kind: ReportVisualKind | None = None
+    current_visual_family: str | None = None
+    supported_visual_families: list[str] = Field(default_factory=list)
+    supports_cosmetic_visual_swap: bool = False
+    benchmark_status: ReportSectionCapabilityAvailability = "unsupported"
+    threshold_policy_source: ThresholdPolicySource = "none"
+    traffic_light_status: ReportSectionCapabilityAvailability = "unsupported"
+    capability_notes: list[str] = Field(default_factory=list)
 
 
 class ComputedSectionData(StrictModel):
@@ -1064,6 +1173,7 @@ class ComputedSectionData(StrictModel):
     narrative: list[str] = Field(default_factory=list)
     caveats: list[str] = Field(default_factory=list)
     evidence_rows: list[dict[str, Any]] = Field(default_factory=list)
+    action_capabilities: SectionActionCapabilities = Field(default_factory=SectionActionCapabilities)
 
 
 class ComputedReportData(StrictModel):
@@ -1379,6 +1489,109 @@ class DemoDatasetInfo(StrictModel):
     primary_file: str = "data.csv"
 
 
+class Module1ReadinessSummary(StrictModel):
+    dataset_name: str | None = None
+    selected_sheet: str | None = None
+    resolved_domain: str | None = None
+    resolved_entity: str | None = None
+    row_count: int | None = None
+    column_count: int | None = None
+    readiness_status: ReadinessStatus = "needs_review"
+    conclusion: str
+    key_risks: list[str] = Field(default_factory=list)
+    promising_signals: list[str] = Field(default_factory=list)
+
+
+class Module2RepairSummary(StrictModel):
+    auto_apply_count: int = 0
+    review_required_count: int = 0
+    approved_count: int = 0
+    deferred_count: int = 0
+    working_layer_ready: bool = False
+    modeling_readiness_status: ReadinessStatus = "needs_review"
+    next_action: str
+    what_executes_now: list[str] = Field(default_factory=list)
+    residual_risks: list[str] = Field(default_factory=list)
+    check_taxonomy: list[str] = Field(default_factory=list)
+
+
+class ReportFollowUpEvidence(StrictModel):
+    label: str
+    detail: str | None = None
+    source_type: ReportFollowUpEvidenceSource
+    source_ref: str | None = None
+
+
+class ReportFollowUpSuggestion(StrictModel):
+    action: ReportFollowUpPromotionAction
+    label: str
+    prompt: str | None = None
+
+
+class ReportFollowUpEditTarget(StrictModel):
+    block_id: str | None = None
+    block_ordinal: int | None = None
+    block_title: str | None = None
+    metric_id: str | None = None
+    field_name: str | None = None
+
+
+class ReportFollowUpEditChoice(StrictModel):
+    choice_id: str
+    label: str
+    detail: str | None = None
+    tier: VisualChoiceTier | None = None
+    validation_rationale: str | None = None
+    apply_route: ReportFollowUpApplyRoute | None = None
+    requires_regeneration: bool = False
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReportFollowUpEditProposal(StrictModel):
+    intent: ReportFollowUpEditIntent
+    state: ReportFollowUpEditState = "ready"
+    summary: str
+    rationale: str
+    apply_route: ReportFollowUpApplyRoute | None = None
+    requires_regeneration: bool = False
+    targets: list[ReportFollowUpEditTarget] = Field(default_factory=list)
+    current_state_summary: list[str] = Field(default_factory=list)
+    preview_summary: list[str] = Field(default_factory=list)
+    unchanged_summary: list[str] = Field(default_factory=list)
+    blocked_request_reason: str | None = None
+    choices: list[ReportFollowUpEditChoice] = Field(default_factory=list)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReportFollowUpTurn(StrictModel):
+    turn_id: str
+    question: str
+    answer: str
+    outcome: ReportFollowUpOutcome
+    source_classification: ReportFollowUpSourceClassification
+    intent_lane: ReportFollowUpIntentLane
+    scope: ReportFollowUpScope
+    persistence: ReportFollowUpPersistence = "answer_only"
+    truth_source: ReportFollowUpTruthSource
+    why_this_path: str
+    material_change_level: ReportFollowUpMaterialChangeLevel = "none"
+    report_change_consequence: ReportFollowUpConsequence = "no_report_change"
+    evidence: list[ReportFollowUpEvidence] = Field(default_factory=list)
+    used_dataset_query: bool = False
+    suggested_actions: list[ReportFollowUpSuggestion] = Field(default_factory=list)
+    edit_proposal: ReportFollowUpEditProposal | None = None
+    provider: str | None = None
+    model: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    total_tokens: int | None = None
+    estimated_cost_usd: float | None = None
+    applied_at: str | None = None
+    applied_via: ReportFollowUpApplyRoute | None = None
+    applied_summary: list[str] = Field(default_factory=list)
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
 class SessionState(StrictModel):
     session_id: str
     stage: str
@@ -1398,6 +1611,7 @@ class SessionSnapshot(StrictModel):
     session: SessionState
     ingestion_preview: IngestionPreview | None = None
     run_state: RunState | None = None
+    readiness_summary: Module1ReadinessSummary | None = None
     profile: DatasetProfile | None = None
     repair_plan: DataQualityRepairPlan | None = None
     cleaned_dataset: CleanedDatasetVersion | None = None
@@ -1405,6 +1619,7 @@ class SessionSnapshot(StrictModel):
     repair_execution_receipt: RepairExecutionReceipt | None = None
     working_layer_summary: WorkingLayerSummary | None = None
     working_layer_preview: WorkingLayerPreview | None = None
+    repair_summary: Module2RepairSummary | None = None
     residual_risk_summary: ResidualRiskSummary | None = None
     modeling_readiness: ReadinessDecision | None = None
     semantic_model: SemanticModel | None = None
@@ -1420,6 +1635,7 @@ class SessionSnapshot(StrictModel):
     computed_report_data: ComputedReportData | None = None
     rendered_report: RenderedReport | None = None
     refinement_history: list[RefinementRecord] = Field(default_factory=list)
+    report_follow_up_thread: list[ReportFollowUpTurn] = Field(default_factory=list)
     evaluation_results: EvaluationResults | None = None
     methodology: AuditMethodologySummary | None = None
 
@@ -1496,3 +1712,17 @@ class ReportStoryboardUpdateRequest(StrictModel):
 class RefinementRequest(StrictModel):
     instruction: str = Field(min_length=4)
     scope: RefinementScope = "full_report"
+
+
+class ReportFollowUpRequest(StrictModel):
+    question: str = Field(min_length=4)
+
+
+class ReportFollowUpApplyRequest(StrictModel):
+    choice_id: str | None = None
+
+
+class ReportFollowUpResponse(StrictModel):
+    latest_turn: ReportFollowUpTurn | None = None
+    thread: list[ReportFollowUpTurn] = Field(default_factory=list)
+    starter_prompts: list[str] = Field(default_factory=list)

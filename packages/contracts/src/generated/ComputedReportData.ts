@@ -42,6 +42,7 @@ export type Kind =
   | "lollipop_chart"
   | "dot_plot"
   | "dumbbell_chart"
+  | "butterfly_chart"
   | "line_chart"
   | "multi_line_chart"
   | "area_chart"
@@ -105,6 +106,7 @@ export type Kind1 =
   | "lollipop_chart"
   | "dot_plot"
   | "dumbbell_chart"
+  | "butterfly_chart"
   | "line_chart"
   | "multi_line_chart"
   | "area_chart"
@@ -133,10 +135,14 @@ export type Kind1 =
   | "kpi_row";
 export type Reason = string;
 export type Confidence = "low" | "medium" | "high";
+export type Tier = "curated" | "advanced";
+export type ValidationRationale = string | null;
 export type RendererFamily = string | null;
 export type SupportsChart = boolean;
 export type SupportsTable = boolean;
 export type VisualCandidates = VisualChoiceCandidate[];
+export type CuratedValidatedVisuals = VisualChoiceCandidate[];
+export type AdvancedValidatedVisuals = VisualChoiceCandidate[];
 export type RendererFamily1 = string | null;
 export type SupportsChart1 = boolean;
 export type SupportsTable1 = boolean;
@@ -170,6 +176,70 @@ export type Caveats = string[];
 export type EvidenceRows = {
   [k: string]: any;
 }[];
+export type MetricShape =
+  | "scalar"
+  | "ranked"
+  | "multi_series"
+  | "trend"
+  | "distribution"
+  | "composition"
+  | "relationship"
+  | "process"
+  | "table"
+  | "unknown";
+export type CurrentVisualKind =
+  | (
+      | "kpi_card"
+      | "multi_kpi_panel"
+      | "kpi_trend"
+      | "kpi_variance"
+      | "bullet_chart"
+      | "progress_bar"
+      | "traffic_light"
+      | "bar_chart"
+      | "horizontal_bar"
+      | "grouped_bar_chart"
+      | "stacked_bar_chart"
+      | "percent_stacked_bar"
+      | "lollipop_chart"
+      | "dot_plot"
+      | "dumbbell_chart"
+      | "butterfly_chart"
+      | "line_chart"
+      | "multi_line_chart"
+      | "area_chart"
+      | "stacked_area_chart"
+      | "sparkline"
+      | "rolling_average_chart"
+      | "run_chart"
+      | "calendar_heatmap"
+      | "histogram"
+      | "box_plot"
+      | "percentile_chart"
+      | "scatter_plot"
+      | "bubble_chart"
+      | "scatter_trend"
+      | "correlation_heatmap"
+      | "donut_chart"
+      | "treemap"
+      | "waterfall_chart"
+      | "funnel_chart"
+      | "ranked_table"
+      | "matrix_table"
+      | "heatmap_table"
+      | "standard_table"
+      | "table"
+      | "hierarchical_table"
+      | "kpi_row"
+    )
+  | null;
+export type CurrentVisualFamily = string | null;
+export type SupportedVisualFamilies = string[];
+export type SupportsCosmeticVisualSwap = boolean;
+export type BenchmarkStatus = "available" | "needs_input" | "unsupported";
+export type ThresholdPolicySource = "computed_visual" | "semantic_policy" | "user_input" | "none";
+export type TrafficLightStatus = "available" | "needs_input" | "unsupported";
+export type CapabilityNotes = string[];
 export type Sections = ComputedSectionData[];
 export type NarrativeSummary = string[];
 export type FormulaNotes = string[];
@@ -231,6 +301,8 @@ export interface ComputedVisualData {
   validation_status?: ValidationStatus;
   validation_notes?: ValidationNotes;
   visual_candidates?: VisualCandidates;
+  curated_validated_visuals?: CuratedValidatedVisuals;
+  advanced_validated_visuals?: AdvancedValidatedVisuals;
   renderer_family?: RendererFamily1;
   supports_chart?: SupportsChart1;
   supports_table?: SupportsTable1;
@@ -241,6 +313,8 @@ export interface VisualChoiceCandidate {
   kind: Kind1;
   reason: Reason;
   confidence?: Confidence;
+  tier?: Tier;
+  validation_rationale?: ValidationRationale;
   renderer_family?: RendererFamily;
   supports_chart?: SupportsChart;
   supports_table?: SupportsTable;
@@ -269,4 +343,16 @@ export interface ComputedSectionData {
   narrative?: Narrative;
   caveats?: Caveats;
   evidence_rows?: EvidenceRows;
+  action_capabilities?: SectionActionCapabilities;
+}
+export interface SectionActionCapabilities {
+  metric_shape?: MetricShape;
+  current_visual_kind?: CurrentVisualKind;
+  current_visual_family?: CurrentVisualFamily;
+  supported_visual_families?: SupportedVisualFamilies;
+  supports_cosmetic_visual_swap?: SupportsCosmeticVisualSwap;
+  benchmark_status?: BenchmarkStatus;
+  threshold_policy_source?: ThresholdPolicySource;
+  traffic_light_status?: TrafficLightStatus;
+  capability_notes?: CapabilityNotes;
 }

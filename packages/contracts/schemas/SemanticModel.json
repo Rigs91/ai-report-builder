@@ -182,6 +182,57 @@
       "title": "KPIRegistryCandidate",
       "type": "object"
     },
+    "SemanticBenchmarkPolicy": {
+      "additionalProperties": false,
+      "properties": {
+        "metric_key": {
+          "title": "Metric Key",
+          "type": "string"
+        },
+        "metric_label": {
+          "title": "Metric Label",
+          "type": "string"
+        },
+        "benchmark_family": {
+          "title": "Benchmark Family",
+          "type": "string"
+        },
+        "status": {
+          "default": "unsupported",
+          "enum": [
+            "available",
+            "needs_input",
+            "unsupported"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "target_hint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Hint"
+        },
+        "rationale": {
+          "title": "Rationale",
+          "type": "string"
+        }
+      },
+      "required": [
+        "metric_key",
+        "metric_label",
+        "benchmark_family",
+        "rationale"
+      ],
+      "title": "SemanticBenchmarkPolicy",
+      "type": "object"
+    },
     "SemanticField": {
       "additionalProperties": false,
       "properties": {
@@ -371,6 +422,30 @@
         "$ref": "#/$defs/DerivedMetricDefinition"
       },
       "title": "Derived Metrics",
+      "type": "array"
+    },
+    "concept_aliases": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": "Concept Aliases",
+      "type": "object"
+    },
+    "benchmark_policies": {
+      "items": {
+        "$ref": "#/$defs/SemanticBenchmarkPolicy"
+      },
+      "title": "Benchmark Policies",
+      "type": "array"
+    },
+    "supportability_notes": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Supportability Notes",
       "type": "array"
     },
     "assumptions": {

@@ -9,8 +9,12 @@ import type {
   IngestionPreview as SharedIngestionPreview,
   IntentBrief,
   KPIRegistryCandidate,
+  Module1ReadinessSummary as SharedModule1ReadinessSummary,
+  Module2RepairSummary as SharedModule2RepairSummary,
   ReportBrief as SharedReportBrief,
   ReportIntent as SharedReportIntent,
+  ReportFollowUpResponse as SharedReportFollowUpResponse,
+  ReportFollowUpTurn as SharedReportFollowUpTurn,
   ReportGenerationRun as SharedReportGenerationRun,
   ReportStatusSnapshot as SharedReportStatusSnapshot,
   ReportQualityCheck as SharedReportQualityCheck,
@@ -43,6 +47,7 @@ export type ConfidenceLevel = "low" | "medium" | "high";
 export type RefinementScope = "full_report" | "summary" | "title" | "caveats";
 export type ModuleIssueScope = "upload" | "repair" | "contract" | "report";
 export type ReportMode = "executive" | "operational" | "analyst";
+export type AppViewMode = "classic" | "guided";
 export type ModuleIssueKind =
   | "profile_failed"
   | "strategist_unavailable"
@@ -104,12 +109,16 @@ export interface ExportArtifact {
 export type ReportPlan = SharedReportPlan & {
   report_mode?: ReportMode | null;
 };
+export type Module1ReadinessSummary = SharedModule1ReadinessSummary;
+export type Module2RepairSummary = SharedModule2RepairSummary;
 export type ComputedReportData = SharedComputedReportData;
 export type EvaluationResults = SharedEvaluationResults;
 export type ReportIntent = SharedReportIntent;
 export type ReportStoryboard = SharedReportStoryboard & {
   report_mode?: ReportMode | null;
 };
+export type ReportFollowUpTurn = SharedReportFollowUpTurn;
+export type ReportFollowUpResponse = SharedReportFollowUpResponse;
 export type ReportBrief = SharedReportBrief;
 export type ReportGenerationRun = SharedReportGenerationRun;
 export type ReportStatusSnapshot = SharedReportStatusSnapshot;
