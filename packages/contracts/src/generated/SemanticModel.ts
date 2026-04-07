@@ -26,6 +26,11 @@ export type AllowedAggregations = ("count" | "sum" | "average" | "median" | "sha
 export type PreferredAggregation = ("count" | "sum" | "average" | "median" | "share") | null;
 export type MetricEligibility = "eligible" | "restricted" | "disallowed";
 export type DistributionOnly = boolean;
+export type GovernedFieldId = string | null;
+export type GovernedObjectName = string | null;
+export type PhiClassification = string | null;
+export type CoverageTier = string | null;
+export type CurationPriority = string | null;
 export type Dimensions = SemanticField[];
 export type Measures = SemanticField[];
 export type TimeFields = SemanticField[];
@@ -43,6 +48,7 @@ export type FormulaKind =
   | "datetime_diff_minutes"
   | "datetime_diff_hours"
   | "numeric_difference"
+  | "numeric_greater_than_share"
   | "non_null_rate"
   | "categorical_share";
 export type FormulaHint1 = string;
@@ -63,9 +69,16 @@ export type MetricLabel = string;
 export type BenchmarkFamily = string;
 export type Status = "available" | "needs_input" | "unsupported";
 export type TargetHint = string | null;
+export type TargetValue = number | null;
+export type LowerBoundValue = number | null;
+export type UpperBoundValue = number | null;
 export type Rationale = string;
 export type BenchmarkPolicies = SemanticBenchmarkPolicy[];
 export type SupportabilityNotes = string[];
+export type SemanticPackName = string | null;
+export type SemanticPackApplied = boolean;
+export type SemanticPackMatchCount = number;
+export type SemanticPackObjects = string[];
 export type Assumptions = string[];
 export type Warnings = string[];
 export type GeneratedAt = string;
@@ -84,6 +97,10 @@ export interface SemanticModel {
   concept_aliases?: ConceptAliases;
   benchmark_policies?: BenchmarkPolicies;
   supportability_notes?: SupportabilityNotes;
+  semantic_pack_name?: SemanticPackName;
+  semantic_pack_applied?: SemanticPackApplied;
+  semantic_pack_match_count?: SemanticPackMatchCount;
+  semantic_pack_objects?: SemanticPackObjects;
   assumptions?: Assumptions;
   warnings?: Warnings;
   generated_at?: GeneratedAt;
@@ -102,6 +119,11 @@ export interface SemanticField {
   preferred_aggregation?: PreferredAggregation;
   metric_eligibility?: MetricEligibility;
   distribution_only?: DistributionOnly;
+  governed_field_id?: GovernedFieldId;
+  governed_object_name?: GovernedObjectName;
+  phi_classification?: PhiClassification;
+  coverage_tier?: CoverageTier;
+  curation_priority?: CurationPriority;
 }
 export interface KPIRegistryCandidate {
   title?: Title1;
@@ -142,5 +164,8 @@ export interface SemanticBenchmarkPolicy {
   benchmark_family: BenchmarkFamily;
   status?: Status;
   target_hint?: TargetHint;
+  target_value?: TargetValue;
+  lower_bound_value?: LowerBoundValue;
+  upper_bound_value?: UpperBoundValue;
   rationale: Rationale;
 }

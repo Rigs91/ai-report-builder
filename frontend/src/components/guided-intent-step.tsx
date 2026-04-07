@@ -27,6 +27,67 @@ const REPORT_MODE_OPTIONS: Array<{ value: ReportMode; label: string; impact: str
   { value: "analyst", label: "Analyst", impact: "Evidence density, caveats, and follow-up questions stay visible." },
 ];
 
+function suggestionPriority(suggestion: SuggestedReportQuestion): number {
+  const suggestionRecord = suggestion as unknown as Record<string, unknown>;
+  const source = String(suggestionRecord.source ?? "").trim().toLowerCase();
+  const groundingLine = String(suggestionRecord.grounding_line ?? "").trim().toLowerCase();
+  const qualityScore = Number(suggestionRecord.quality_score ?? 0);
+  const evidenceFields = Array.isArray(suggestionRecord.evidence_fields)
+    ? (suggestionRecord.evidence_fields as unknown[])
+    : [];
+
+  let score = 0;
+  if (source && source !== "ui") {
+    score += 20;
+  }
+  if (source === "report_intent" || source === "report_contract") {
+    score += 10;
+  }
+  if (groundingLine && groundingLine !== "default story title") {
+    score += 5;
+  }
+  if (suggestion.primary_metric_id || String(suggestionRecord.primary_measure ?? "").trim()) {
+    score += 4;
+  }
+  score += Math.min(10, Number.isFinite(qualityScore) ? qualityScore : 0);
+  score += Math.min(5, evidenceFields.length);
+  return score;
+}
+
+function collectSuggestedQuestions(
+  reportIntent: ReportContractStepProps["reportIntent"],
+  reportContract: ReportContractStepProps["reportContract"],
+): SuggestedReportQuestion[] {
+  const candidates = [
+    ...(((reportIntent as Record<string, unknown> | null | undefined)?.question_opportunities as SuggestedReportQuestion[] | undefined) ?? []),
+    ...(((reportContract as Record<string, unknown> | null | undefined)?.question_opportunities as SuggestedReportQuestion[] | undefined) ?? []),
+    ...(reportIntent?.suggested_questions ?? []),
+    ...(reportContract?.suggested_questions ?? []),
+  ];
+  const deduped = new Map<string, { suggestion: SuggestedReportQuestion; priority: number }>();
+  for (const suggestion of candidates) {
+    const question = suggestion.question.trim();
+    if (!question) {
+      continue;
+    }
+    const key = question.toLowerCase();
+    const priority = suggestionPriority(suggestion);
+    const existing = deduped.get(key);
+    if (!existing || priority > existing.priority) {
+      deduped.set(key, { suggestion, priority });
+    }
+  }
+  return Array.from(deduped.values())
+    .sort((left, right) => {
+      if (right.priority !== left.priority) {
+        return right.priority - left.priority;
+      }
+      return left.suggestion.question.localeCompare(right.suggestion.question);
+    })
+    .map((entry) => entry.suggestion)
+    .slice(0, 4);
+}
+
 export function GuidedIntentStep({
   semanticModel,
   reportIntent,
@@ -50,15 +111,18 @@ export function GuidedIntentStep({
   const contractStatus = reportContract?.status ?? reportStoryboard?.status ?? reportIntent?.status ?? "pending";
   const typedReportContract = reportContract as (typeof reportContract & ContractMetricMeta) | null;
   const operatorQuestion = reportIntent?.operator_question ?? reportContract?.business_question ?? prompt;
+  const fallbackStoryTitle =
+    reportStoryboard?.story_title ??
+    reportContract?.story_title ??
+    reportIntent?.decision_summary ??
+    reportContract?.decision_summary ??
+    operatorQuestion;
   const suggestedQuestions = useMemo(
-    () =>
-      ((reportIntent?.suggested_questions as SuggestedReportQuestion[] | undefined) ??
-        (reportContract?.suggested_questions as SuggestedReportQuestion[] | undefined) ??
-        []).slice(0, 4),
-    [reportContract?.suggested_questions, reportIntent?.suggested_questions],
+    () => collectSuggestedQuestions(reportIntent, reportContract),
+    [reportContract, reportIntent],
   );
   const [decisionSummary, setDecisionSummary] = useState(reportIntent?.decision_summary ?? reportContract?.decision_summary ?? "");
-  const [storyTitle, setStoryTitle] = useState(reportStoryboard?.story_title ?? "");
+  const [storyTitle, setStoryTitle] = useState(fallbackStoryTitle);
   const [subtitle, setSubtitle] = useState(reportStoryboard?.subtitle ?? "");
   const [audience] = useState<AudienceOption>(reportIntent?.audience ?? reportContract?.audience ?? "general");
   const [reportMode, setReportMode] = useState<ReportMode>(reportStoryboard?.report_mode ?? reportContract?.report_mode ?? "executive");
@@ -68,11 +132,12 @@ export function GuidedIntentStep({
   );
 
   const blocks = reportStoryboard?.blocks ?? reportContract?.analysis_blocks ?? [];
-  const followUpQuestions = reportStoryboard?.follow_up_questions ?? [];
+  const followUpQuestions = reportStoryboard?.follow_up_questions ?? reportContract?.follow_up_questions ?? [];
   const unansweredFollowUps = followUpQuestions.filter((question) => !(followUpAnswers[question] ?? "").trim());
   const isPreparing = isBuildingSemanticModel || isBuildingReportContract;
   const hasDraft = blocks.length > 0 && contractStatus !== "drafting";
   const hasConfirmed = contractStatus === "confirmed";
+  const resolvedStoryTitle = storyTitle.trim() || fallbackStoryTitle;
   const modeImpact = REPORT_MODE_OPTIONS.find((option) => option.value === reportMode)?.impact ?? "Mode not selected.";
   const confirmBlockers = buildConfirmBlockers({
     hasDraft,
@@ -81,7 +146,7 @@ export function GuidedIntentStep({
     isConfirmingReportContract,
     isQuestionStale,
     operatorQuestion,
-    storyTitle,
+    storyTitle: resolvedStoryTitle,
     contractStatus,
     unansweredFollowUps,
   });
@@ -111,7 +176,7 @@ export function GuidedIntentStep({
     const payload: ReportContractConfirmPayload = {
       operator_question: operatorQuestion.trim(),
       decision_summary: decisionSummary.trim() || operatorQuestion.trim(),
-      story_title: storyTitle.trim(),
+      story_title: resolvedStoryTitle.trim(),
       subtitle: subtitle.trim() || null,
       audience,
       report_mode: reportMode,
@@ -169,7 +234,7 @@ export function GuidedIntentStep({
             disabled={isPreparing || isQuestionStale}
             onClick={() => {
               setDecisionSummary(reportIntent?.decision_summary ?? reportContract?.decision_summary ?? "");
-              setStoryTitle(reportStoryboard?.story_title ?? "");
+              setStoryTitle(fallbackStoryTitle);
               setSubtitle(reportStoryboard?.subtitle ?? "");
               setReportMode(reportStoryboard?.report_mode ?? reportContract?.report_mode ?? "executive");
               setFollowUpAnswers(reportStoryboard?.follow_up_answers ?? reportContract?.follow_up_answers ?? {});

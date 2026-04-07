@@ -499,13 +499,15 @@ function Resolve-ModuleSelectionRuntime {
   param(
     [ValidateSet("module2", "module3", "module4")]
     [string]$ModuleKey,
-    [object]$ModuleSelection
+    [object]$ModuleSelection,
+    [bool]$AllowOllamaFallback = $true,
+    [switch]$AllowBlockedResult
   )
 
   $envNames = switch ($ModuleKey) {
-    "module2" { @("MODULE2_LLM_PROVIDER", "OPENAI_MODEL", "OLLAMA_BASE_URL", "OLLAMA_MODEL") }
-    "module3" { @("MODULE3_LLM_PROVIDER", "MODULE3_OPENAI_MODEL", "MODULE3_OLLAMA_BASE_URL", "MODULE3_OLLAMA_MODEL") }
-    default { @("MODULE4_LLM_PROVIDER", "MODULE4_OPENAI_MODEL", "MODULE4_OLLAMA_BASE_URL", "MODULE4_OLLAMA_MODEL") }
+    "module2" { @("MODULE2_LLM_PROVIDER", "MODULE2_ALLOW_OLLAMA_FALLBACK", "OPENAI_MODEL", "OLLAMA_BASE_URL", "OLLAMA_MODEL") }
+    "module3" { @("MODULE3_LLM_PROVIDER", "MODULE3_ALLOW_OLLAMA_FALLBACK", "MODULE3_OPENAI_MODEL", "MODULE3_OLLAMA_BASE_URL", "MODULE3_OLLAMA_MODEL") }
+    default { @("MODULE4_LLM_PROVIDER", "MODULE4_ALLOW_OLLAMA_FALLBACK", "MODULE4_OPENAI_MODEL", "MODULE4_OLLAMA_BASE_URL", "MODULE4_OLLAMA_MODEL") }
   }
 
   $previousValues = @{}
@@ -514,9 +516,11 @@ function Resolve-ModuleSelectionRuntime {
   }
 
   try {
+    $allowFallbackValue = if ($AllowOllamaFallback) { "true" } else { "false" }
     switch ($ModuleKey) {
       "module2" {
         Set-ScopedProcessEnvValue -Name "MODULE2_LLM_PROVIDER" -Value $ModuleSelection.provider
+        Set-ScopedProcessEnvValue -Name "MODULE2_ALLOW_OLLAMA_FALLBACK" -Value $allowFallbackValue
         if ($ModuleSelection.provider -eq "openai") {
           Set-ScopedProcessEnvValue -Name "OPENAI_MODEL" -Value $ModuleSelection.model
           Set-ScopedProcessEnvValue -Name "OLLAMA_BASE_URL" -Value $null
@@ -533,6 +537,7 @@ function Resolve-ModuleSelectionRuntime {
       }
       "module3" {
         Set-ScopedProcessEnvValue -Name "MODULE3_LLM_PROVIDER" -Value $ModuleSelection.provider
+        Set-ScopedProcessEnvValue -Name "MODULE3_ALLOW_OLLAMA_FALLBACK" -Value $allowFallbackValue
         if ($ModuleSelection.provider -eq "openai") {
           Set-ScopedProcessEnvValue -Name "MODULE3_OPENAI_MODEL" -Value $ModuleSelection.model
           Set-ScopedProcessEnvValue -Name "MODULE3_OLLAMA_BASE_URL" -Value $null
@@ -552,6 +557,7 @@ function Resolve-ModuleSelectionRuntime {
       }
       "module4" {
         Set-ScopedProcessEnvValue -Name "MODULE4_LLM_PROVIDER" -Value $ModuleSelection.provider
+        Set-ScopedProcessEnvValue -Name "MODULE4_ALLOW_OLLAMA_FALLBACK" -Value $allowFallbackValue
         if ($ModuleSelection.provider -eq "openai") {
           Set-ScopedProcessEnvValue -Name "MODULE4_OPENAI_MODEL" -Value $ModuleSelection.model
           Set-ScopedProcessEnvValue -Name "MODULE4_OLLAMA_BASE_URL" -Value $null
@@ -578,15 +584,15 @@ function Resolve-ModuleSelectionRuntime {
     }
   }
 
-  if ([string]$probe.status -eq "blocked") {
+  if (-not $AllowBlockedResult -and [string]$probe.status -eq "blocked") {
     throw ([string]$probe.fallback_reason)
   }
 
   return [pscustomobject]@{
     provider = [string]$probe.effective_provider
     model = [string]$probe.effective_model
-    desired_provider = [string]$probe.desired_provider
-    desired_model = [string]$probe.desired_model
+    desired_provider = if ([string]::IsNullOrWhiteSpace([string]$probe.desired_provider)) { [string]$ModuleSelection.provider } else { [string]$probe.desired_provider }
+    desired_model = if ([string]::IsNullOrWhiteSpace([string]$probe.desired_model)) { [string]$ModuleSelection.model } else { [string]$probe.desired_model }
     status = [string]$probe.status
     fallback_reason = if ([string]::IsNullOrWhiteSpace([string]$probe.fallback_reason)) { $null } else { [string]$probe.fallback_reason }
     retry_hint = if ([string]::IsNullOrWhiteSpace([string]$probe.retry_hint)) { $null } else { [string]$probe.retry_hint }
@@ -596,14 +602,86 @@ function Resolve-ModuleSelectionRuntime {
 function Resolve-EffectiveLauncherSelection {
   param([object]$Selection)
 
+  $resolvedModules = @{}
+  $blockedOpenAiModules = @()
+  $ollamaBackupSummary = @()
+
+  foreach ($moduleKey in @("module2", "module3", "module4")) {
+    $moduleSelection = $Selection.$moduleKey
+    $resolved = Resolve-ModuleSelectionRuntime `
+      -ModuleKey $moduleKey `
+      -ModuleSelection $moduleSelection `
+      -AllowOllamaFallback:($moduleSelection.provider -ne "openai") `
+      -AllowBlockedResult
+
+    if ($resolved.status -eq "blocked") {
+      if ($moduleSelection.provider -eq "openai") {
+        $blockedOpenAiModules += [pscustomobject]@{
+          module_key = $moduleKey
+          label = Get-LauncherModuleLabel -ModuleKey $moduleKey
+          desired_provider = [string]$moduleSelection.provider
+          desired_model = [string]$moduleSelection.model
+          fallback_reason = [string]$resolved.fallback_reason
+          retry_hint = [string]$resolved.retry_hint
+        }
+        continue
+      }
+
+      $blockedMessage = if (-not [string]::IsNullOrWhiteSpace([string]$resolved.fallback_reason)) {
+        [string]$resolved.fallback_reason
+      } else {
+        "{0} could not resolve a live provider." -f (Get-LauncherModuleLabel -ModuleKey $moduleKey)
+      }
+      throw $blockedMessage
+    }
+
+    Add-Member -InputObject $resolved -NotePropertyName "fallback_confirmed" -NotePropertyValue $false -Force
+    $resolvedModules[$moduleKey] = $resolved
+  }
+
+  if ($blockedOpenAiModules.Count -gt 0) {
+    $choice = Confirm-LauncherOpenAiFallback -BlockedModules $blockedOpenAiModules
+    if ($choice.index -eq 2) {
+      return $null
+    }
+
+    $blockedModuleKeys = @($blockedOpenAiModules | ForEach-Object { [string]$_.module_key })
+    $ollamaBackup = Invoke-OllamaBackupSetup -ResolvedRepoRoot $repoRoot -FailureMode HardFail -ModuleKeys $blockedModuleKeys
+    $ollamaBackupSummary = @($ollamaBackup.summary)
+
+    foreach ($blockedModule in $blockedOpenAiModules) {
+      $fallbackSelection = [pscustomobject]@{
+        provider = "ollama"
+        model = Get-LauncherFastOllamaModel -ModuleKey ([string]$blockedModule.module_key)
+      }
+      $fallbackResolution = Resolve-ModuleSelectionRuntime `
+        -ModuleKey ([string]$blockedModule.module_key) `
+        -ModuleSelection $fallbackSelection `
+        -AllowOllamaFallback:$true
+
+      if ($fallbackResolution.status -eq "blocked" -or $fallbackResolution.provider -ne "ollama") {
+        throw ("{0} could not switch to the Ollama backup path for this launch." -f [string]$blockedModule.label)
+      }
+
+      Add-Member -InputObject $fallbackResolution -NotePropertyName "desired_provider" -NotePropertyValue ([string]$blockedModule.desired_provider) -Force
+      Add-Member -InputObject $fallbackResolution -NotePropertyName "desired_model" -NotePropertyValue ([string]$blockedModule.desired_model) -Force
+      Add-Member -InputObject $fallbackResolution -NotePropertyName "fallback_reason" -NotePropertyValue ([string]$blockedModule.fallback_reason) -Force
+      Add-Member -InputObject $fallbackResolution -NotePropertyName "retry_hint" -NotePropertyValue ([string]$blockedModule.retry_hint) -Force
+      Add-Member -InputObject $fallbackResolution -NotePropertyName "status" -NotePropertyValue "fallback" -Force
+      Add-Member -InputObject $fallbackResolution -NotePropertyName "fallback_confirmed" -NotePropertyValue $true -Force
+      $resolvedModules[[string]$blockedModule.module_key] = $fallbackResolution
+    }
+  }
+
   return [pscustomobject]@{
     preset_key = $Selection.preset_key
     preset_label = $Selection.preset_label
     cost_note = $Selection.cost_note
     quality_note = $Selection.quality_note
-    module2 = Resolve-ModuleSelectionRuntime -ModuleKey "module2" -ModuleSelection $Selection.module2
-    module3 = Resolve-ModuleSelectionRuntime -ModuleKey "module3" -ModuleSelection $Selection.module3
-    module4 = Resolve-ModuleSelectionRuntime -ModuleKey "module4" -ModuleSelection $Selection.module4
+    module2 = $resolvedModules["module2"]
+    module3 = $resolvedModules["module3"]
+    module4 = $resolvedModules["module4"]
+    ollama_backup_summary = $ollamaBackupSummary
   }
 }
 
@@ -651,17 +729,44 @@ function Get-OpenAiModelChoice {
   return [string]$choice.label
 }
 
+function Get-OllamaModelChoice {
+  param(
+    [ValidateSet("module2", "module3", "module4")]
+    [string]$ModuleKey,
+    [string]$ModuleLabel,
+    [string]$DefaultModel
+  )
+
+  $defaultChoiceIndex = if ([string]$DefaultModel -eq (Get-LauncherBestOllamaModel -ModuleKey $ModuleKey)) { 2 } else { 1 }
+  $choice = Read-MenuChoice -Title ("{0} local model" -f $ModuleLabel) -DefaultIndex $defaultChoiceIndex -Options @(
+    [pscustomobject]@{
+      index = 1
+      label = Get-LauncherFastOllamaModel -ModuleKey $ModuleKey
+      description = "Fast local fallback tier."
+    },
+    [pscustomobject]@{
+      index = 2
+      label = Get-LauncherBestOllamaModel -ModuleKey $ModuleKey
+      description = "Higher-quality local tier for stronger grounding and writing."
+    }
+  )
+  return [string]$choice.label
+}
+
 function Get-ModuleSelection {
   param(
+    [ValidateSet("module2", "module3", "module4")]
+    [string]$ModuleKey,
     [string]$ModuleLabel,
     [string]$DefaultProvider,
-    [string]$DefaultOpenAiModel
+    [string]$DefaultOpenAiModel,
+    [string]$DefaultOllamaModel = ""
   )
 
   $defaultProviderIndex = if ($DefaultProvider -eq "ollama") { 2 } else { 1 }
   $providerChoice = Read-MenuChoice -Title ("{0} provider" -f $ModuleLabel) -DefaultIndex $defaultProviderIndex -Options @(
     [pscustomobject]@{ index = 1; label = "OpenAI"; description = "Hosted quality path." },
-    [pscustomobject]@{ index = 2; label = "Ollama"; description = "Local phi4:14b path." }
+    [pscustomobject]@{ index = 2; label = "Ollama"; description = "Local fast or best-quality tier." }
   )
   if ($providerChoice.label -eq "OpenAI") {
     return [pscustomobject]@{
@@ -672,7 +777,10 @@ function Get-ModuleSelection {
 
   return [pscustomobject]@{
     provider = "ollama"
-    model = "phi4:14b"
+    model = Get-OllamaModelChoice `
+      -ModuleKey $ModuleKey `
+      -ModuleLabel $ModuleLabel `
+      -DefaultModel $(if ([string]::IsNullOrWhiteSpace($DefaultOllamaModel)) { Get-LauncherFastOllamaModel -ModuleKey $ModuleKey } else { $DefaultOllamaModel })
   }
 }
 
@@ -723,13 +831,13 @@ function Get-LauncherSelectionSummaryLines {
 
   $lines = @()
   foreach ($moduleKey in @("module2", "module3", "module4")) {
-    $label = switch ($moduleKey) {
-      "module2" { "Module 2" }
-      "module3" { "Module 3" }
-      default { "Module 4" }
-    }
+    $label = Get-LauncherModuleLabel -ModuleKey $moduleKey
     $module = $Selection.$moduleKey
-    $effective = "{0} / {1}" -f $module.provider, $module.model
+    $effective = if ([string]::IsNullOrWhiteSpace([string]$module.provider) -or [string]::IsNullOrWhiteSpace([string]$module.model)) {
+      "blocked"
+    } else {
+      "{0} / {1}" -f $module.provider, $module.model
+    }
     $desiredProvider = if ($module.PSObject.Properties.Name -contains "desired_provider") { [string]$module.desired_provider } else { [string]$module.provider }
     $desiredModel = if ($module.PSObject.Properties.Name -contains "desired_model") { [string]$module.desired_model } else { [string]$module.model }
     $desired = "{0} / {1}" -f $desiredProvider, $desiredModel
@@ -741,9 +849,38 @@ function Get-LauncherSelectionSummaryLines {
     if ($module.PSObject.Properties.Name -contains "fallback_reason" -and -not [string]::IsNullOrWhiteSpace([string]$module.fallback_reason)) {
       $lines += ("{0} note: {1}" -f $label, [string]$module.fallback_reason)
     }
+    if ($module.PSObject.Properties.Name -contains "fallback_confirmed" -and [bool]$module.fallback_confirmed) {
+      $lines += ("{0} note: Ollama fallback was user-confirmed for this launch." -f $label)
+    }
   }
 
   return $lines
+}
+
+function Confirm-LauncherOpenAiFallback {
+  param([object[]]$BlockedModules)
+
+  Write-Host ""
+  Write-Host "OpenAI is unavailable for one or more requested modules." -ForegroundColor Yellow
+  foreach ($module in @($BlockedModules)) {
+    Write-Host ("  {0}: {1}" -f [string]$module.label, [string]$module.fallback_reason) -ForegroundColor Yellow
+    if (-not [string]::IsNullOrWhiteSpace([string]$module.retry_hint)) {
+      Write-Host ("     {0}" -f [string]$module.retry_hint) -ForegroundColor DarkGray
+    }
+  }
+
+  return Read-MenuChoice -Title "Choose how to continue this launch" -DefaultIndex 1 -Options @(
+    [pscustomobject]@{
+      index = 1
+      label = "Use Ollama for affected modules"
+      description = "Keep the requested OpenAI runtime where it works, and switch only the blocked modules to the fast local fallback tier for this launch."
+    },
+    [pscustomobject]@{
+      index = 2
+      label = "Back to provider selection"
+      description = "Return to the launcher menu without starting services."
+    }
+  )
 }
 
 function Apply-LauncherSelectionEnv {
@@ -762,16 +899,28 @@ function Apply-LauncherSelectionEnv {
     "LAUNCHER_DESIRED_MODULE4_MODEL",
     "LAUNCHER_EFFECTIVE_MODULE2_PROVIDER",
     "LAUNCHER_EFFECTIVE_MODULE2_MODEL",
+    "LAUNCHER_MODULE2_FALLBACK_REASON",
+    "LAUNCHER_MODULE2_FALLBACK_CONFIRMED",
+    "LAUNCHER_MODULE2_RETRY_HINT",
     "LAUNCHER_EFFECTIVE_MODULE3_PROVIDER",
     "LAUNCHER_EFFECTIVE_MODULE3_MODEL",
+    "LAUNCHER_MODULE3_FALLBACK_REASON",
+    "LAUNCHER_MODULE3_FALLBACK_CONFIRMED",
+    "LAUNCHER_MODULE3_RETRY_HINT",
     "LAUNCHER_EFFECTIVE_MODULE4_PROVIDER",
     "LAUNCHER_EFFECTIVE_MODULE4_MODEL",
+    "LAUNCHER_MODULE4_FALLBACK_REASON",
+    "LAUNCHER_MODULE4_FALLBACK_CONFIRMED",
+    "LAUNCHER_MODULE4_RETRY_HINT",
     "LAUNCHER_MODULE2_PROVIDER",
     "LAUNCHER_MODULE2_MODEL",
     "LAUNCHER_MODULE3_PROVIDER",
     "LAUNCHER_MODULE3_MODEL",
     "LAUNCHER_MODULE4_PROVIDER",
     "LAUNCHER_MODULE4_MODEL",
+    "MODULE2_ALLOW_OLLAMA_FALLBACK",
+    "MODULE3_ALLOW_OLLAMA_FALLBACK",
+    "MODULE4_ALLOW_OLLAMA_FALLBACK",
     "MODULE2_LLM_PROVIDER",
     "MODULE3_LLM_PROVIDER",
     "MODULE4_LLM_PROVIDER",
@@ -800,16 +949,33 @@ function Apply-LauncherSelectionEnv {
   Set-ScopedProcessEnvValue -Name "LAUNCHER_DESIRED_MODULE4_MODEL" -Value ($(if ($Selection.module4.PSObject.Properties.Name -contains "desired_model") { $Selection.module4.desired_model } else { $Selection.module4.model }))
   Set-ScopedProcessEnvValue -Name "LAUNCHER_EFFECTIVE_MODULE2_PROVIDER" -Value $Selection.module2.provider
   Set-ScopedProcessEnvValue -Name "LAUNCHER_EFFECTIVE_MODULE2_MODEL" -Value $Selection.module2.model
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE2_FALLBACK_REASON" -Value $Selection.module2.fallback_reason
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE2_RETRY_HINT" -Value $Selection.module2.retry_hint
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE2_FALLBACK_CONFIRMED" -Value ($(if ($Selection.module2.PSObject.Properties.Name -contains "fallback_confirmed" -and [bool]$Selection.module2.fallback_confirmed) { "true" } else { $null }))
   Set-ScopedProcessEnvValue -Name "LAUNCHER_EFFECTIVE_MODULE3_PROVIDER" -Value $Selection.module3.provider
   Set-ScopedProcessEnvValue -Name "LAUNCHER_EFFECTIVE_MODULE3_MODEL" -Value $Selection.module3.model
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE3_FALLBACK_REASON" -Value $Selection.module3.fallback_reason
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE3_RETRY_HINT" -Value $Selection.module3.retry_hint
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE3_FALLBACK_CONFIRMED" -Value ($(if ($Selection.module3.PSObject.Properties.Name -contains "fallback_confirmed" -and [bool]$Selection.module3.fallback_confirmed) { "true" } else { $null }))
   Set-ScopedProcessEnvValue -Name "LAUNCHER_EFFECTIVE_MODULE4_PROVIDER" -Value $Selection.module4.provider
   Set-ScopedProcessEnvValue -Name "LAUNCHER_EFFECTIVE_MODULE4_MODEL" -Value $Selection.module4.model
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE4_FALLBACK_REASON" -Value $Selection.module4.fallback_reason
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE4_RETRY_HINT" -Value $Selection.module4.retry_hint
+  Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE4_FALLBACK_CONFIRMED" -Value ($(if ($Selection.module4.PSObject.Properties.Name -contains "fallback_confirmed" -and [bool]$Selection.module4.fallback_confirmed) { "true" } else { $null }))
   Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE2_PROVIDER" -Value $Selection.module2.provider
   Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE2_MODEL" -Value $Selection.module2.model
   Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE3_PROVIDER" -Value $Selection.module3.provider
   Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE3_MODEL" -Value $Selection.module3.model
   Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE4_PROVIDER" -Value $Selection.module4.provider
   Set-ScopedProcessEnvValue -Name "LAUNCHER_MODULE4_MODEL" -Value $Selection.module4.model
+
+  $module2RequestedProvider = if ($Selection.module2.PSObject.Properties.Name -contains "desired_provider") { [string]$Selection.module2.desired_provider } else { [string]$Selection.module2.provider }
+  $module3RequestedProvider = if ($Selection.module3.PSObject.Properties.Name -contains "desired_provider") { [string]$Selection.module3.desired_provider } else { [string]$Selection.module3.provider }
+  $module4RequestedProvider = if ($Selection.module4.PSObject.Properties.Name -contains "desired_provider") { [string]$Selection.module4.desired_provider } else { [string]$Selection.module4.provider }
+
+  Set-ScopedProcessEnvValue -Name "MODULE2_ALLOW_OLLAMA_FALLBACK" -Value ($(if ($module2RequestedProvider -eq "openai" -and $Selection.module2.provider -eq "openai") { "false" } else { "true" }))
+  Set-ScopedProcessEnvValue -Name "MODULE3_ALLOW_OLLAMA_FALLBACK" -Value ($(if ($module3RequestedProvider -eq "openai" -and $Selection.module3.provider -eq "openai") { "false" } else { "true" }))
+  Set-ScopedProcessEnvValue -Name "MODULE4_ALLOW_OLLAMA_FALLBACK" -Value ($(if ($module4RequestedProvider -eq "openai" -and $Selection.module4.provider -eq "openai") { "false" } else { "true" }))
 
   Set-ScopedProcessEnvValue -Name "MODULE2_LLM_PROVIDER" -Value $Selection.module2.provider
   Set-ScopedProcessEnvValue -Name "MODULE3_LLM_PROVIDER" -Value $Selection.module3.provider
@@ -858,21 +1024,23 @@ function Apply-LauncherSelectionEnv {
 function Resolve-LauncherSelection {
   while ($true) {
     $presetChoice = Read-MenuChoice -Title "Choose the AI setup for this launch" -DefaultIndex 1 -Options @(
-      [pscustomobject]@{ index = 1; label = "Recommended quality/cost"; description = "Module 2 and 3 on OpenAI gpt-5.4-mini, Module 4 on OpenAI gpt-5.4." },
-      [pscustomobject]@{ index = 2; label = "Lower cost"; description = "All modules on OpenAI gpt-5.4-mini." },
-      [pscustomobject]@{ index = 3; label = "Local Ollama"; description = "All modules on Ollama phi4:14b." },
-      [pscustomobject]@{ index = 4; label = "Advanced"; description = "Choose provider and model per module." }
-    )
+    [pscustomobject]@{ index = 1; label = "Recommended quality/cost"; description = "Module 2 and 3 on OpenAI gpt-5.4-mini, Module 4 on OpenAI gpt-5.4." },
+    [pscustomobject]@{ index = 2; label = "Lower cost"; description = "All modules on OpenAI gpt-5.4-mini." },
+    [pscustomobject]@{ index = 3; label = "Local fast fallback"; description = "All modules on Ollama phi4:14b for the fastest local path." },
+    [pscustomobject]@{ index = 4; label = "Local best quality"; description = "Module 2 and 3 on qwen2.5:14b, Module 4 on qwen2.5:32b." },
+    [pscustomobject]@{ index = 5; label = "Advanced"; description = "Choose provider and model per module." }
+  )
 
     $selection = switch ($presetChoice.index) {
       1 { Get-LauncherPresetSelection -PresetKey "recommended_quality_cost" }
       2 { Get-LauncherPresetSelection -PresetKey "lower_cost" }
-      3 { Get-LauncherPresetSelection -PresetKey "local_ollama" }
+      3 { Get-LauncherPresetSelection -PresetKey "local_fast_fallback" }
+      4 { Get-LauncherPresetSelection -PresetKey "local_best_quality" }
       default {
         New-AdvancedLauncherSelection `
-          -Module2 (Get-ModuleSelection -ModuleLabel "Module 2" -DefaultProvider "openai" -DefaultOpenAiModel "gpt-5.4-mini") `
-          -Module3 (Get-ModuleSelection -ModuleLabel "Module 3" -DefaultProvider "openai" -DefaultOpenAiModel "gpt-5.4-mini") `
-          -Module4 (Get-ModuleSelection -ModuleLabel "Module 4" -DefaultProvider "openai" -DefaultOpenAiModel "gpt-5.4")
+          -Module2 (Get-ModuleSelection -ModuleKey "module2" -ModuleLabel "Module 2" -DefaultProvider "openai" -DefaultOpenAiModel "gpt-5.4-mini" -DefaultOllamaModel (Get-LauncherFastOllamaModel -ModuleKey "module2")) `
+          -Module3 (Get-ModuleSelection -ModuleKey "module3" -ModuleLabel "Module 3" -DefaultProvider "openai" -DefaultOpenAiModel "gpt-5.4-mini" -DefaultOllamaModel (Get-LauncherBestOllamaModel -ModuleKey "module3")) `
+          -Module4 (Get-ModuleSelection -ModuleKey "module4" -ModuleLabel "Module 4" -DefaultProvider "openai" -DefaultOpenAiModel "gpt-5.4" -DefaultOllamaModel (Get-LauncherBestOllamaModel -ModuleKey "module4"))
       }
     }
 
@@ -922,6 +1090,7 @@ function Invoke-BackgroundFallbackLaunch {
   return $fallback
 }
 
+if ($MyInvocation.InvocationName -ne ".") {
 try {
   Write-LauncherLog ("Repo root: {0}" -f $repoRoot)
   Write-LauncherLog ("Launcher logs: {0}" -f $logDirectory)
@@ -939,13 +1108,15 @@ try {
     Write-LauncherLog "Bootstrap prerequisites already satisfied."
   }
 
-  $launcherSelection = Resolve-LauncherSelection
-  $ollamaBackup = Invoke-OllamaBackupSetup -ResolvedRepoRoot $repoRoot -FailureMode HardFail
-  foreach ($line in @($ollamaBackup.summary)) {
+  $launcherSelection = $null
+  while ($null -eq $launcherSelection) {
+    $requestedLauncherSelection = Resolve-LauncherSelection
+    $launcherSelection = Resolve-EffectiveLauncherSelection -Selection $requestedLauncherSelection
+  }
+  Apply-LauncherSelectionEnv -Selection $launcherSelection
+  foreach ($line in @($launcherSelection.ollama_backup_summary)) {
     Write-LauncherLog $line
   }
-  $launcherSelection = Resolve-EffectiveLauncherSelection -Selection $launcherSelection
-  Apply-LauncherSelectionEnv -Selection $launcherSelection
   Write-LauncherLog ("Launcher preset selected: {0}" -f $launcherSelection.preset_label)
   foreach ($line in (Get-LauncherSelectionSummaryLines -Selection $launcherSelection)) {
     Write-LauncherLog $line
@@ -1024,6 +1195,7 @@ try {
     -FrontendPort $effectiveFrontendPort `
     -ApiBaseUrl ("http://{0}:{1}" -f $BackendHost, $effectiveBackendPort) `
     -SkipModule2LlmPreflight `
+    -LaunchMode Background `
     -ReuseBackend:$reuseBackend `
     -ReuseFrontend:$reuseFrontend
 
@@ -1108,4 +1280,5 @@ try {
 } catch {
   Show-FailureAndPause -Message $_.Exception.Message
   exit 1
+}
 }

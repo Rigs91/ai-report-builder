@@ -524,6 +524,18 @@
       "default": null,
       "title": "Model"
     },
+    "provider_note": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provider Note"
+    },
     "input_tokens": {
       "anyOf": [
         {

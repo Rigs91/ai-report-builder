@@ -223,20 +223,58 @@ def default_visual_candidates(
     is_row_count = bool(primary_measure and primary_measure.lower() == ROW_COUNT_MEASURE)
     has_distribution = metric_kind == "derived" or (primary_measure is not None and not is_row_count)
     has_series = bool(comparison_measure and comparison_measure != primary_measure) or bool(breakout_dimension)
-    ranking_focus = bool(grouping_dimension and tokens & {"which", "largest", "highest", "lowest", "top", "bottom"})
-    explicit_trend_focus = bool(tokens & {"trend", "trending", "over", "time", "monthly", "weekly", "daily"})
+    ranking_focus = bool(grouping_dimension and tokens & {"which", "largest", "biggest", "highest", "lowest", "top", "bottom", "longest", "shortest"})
+    explicit_trend_focus = bool(tokens & {"trend", "trending", "monthly", "weekly", "daily"} or {"over", "time"} <= tokens)
     prefer_grouped_comparison = ranking_focus and not explicit_trend_focus
+    composition_focus = bool(tokens & {"mix", "share", "composition", "percent", "distribution", "disposition", "follow", "follows"})
 
     if grouping_dimension and breakout_dimension:
         candidates.extend(
             [
-                _candidate("percent_stacked_bar", "A percent-stacked comparison shows composition within each primary group.", "high"),
-                _candidate("stacked_bar_chart", "A stacked bar keeps category totals and composition visible together.", "high"),
+                *(
+                    [
+                        _candidate(
+                            "grouped_bar_chart",
+                            "Grouped bars keep the highest-impact category pairs readable for ranked hotspot questions.",
+                            "high",
+                        ),
+                        _candidate(
+                            "stacked_bar_chart",
+                            "A stacked bar keeps totals visible while still showing the nested composition.",
+                            "high",
+                        ),
+                    ]
+                    if prefer_grouped_comparison and not composition_focus
+                    else [
+                        _candidate("percent_stacked_bar", "A percent-stacked comparison shows composition within each primary group.", "high"),
+                        _candidate("stacked_bar_chart", "A stacked bar keeps category totals and composition visible together.", "high"),
+                    ]
+                ),
                 _candidate("matrix_table", "A matrix keeps a nested grouped breakdown auditable when there are many combinations.", "medium"),
                 _candidate("heatmap_table", "A heatmap table surfaces two-dimensional intensity clearly when many group pairs exist.", "medium"),
+                *(
+                    [_candidate("percent_stacked_bar", "A percent-stacked comparison shows composition within each primary group.", "medium")]
+                    if prefer_grouped_comparison and not composition_focus
+                    else []
+                ),
             ]
         )
     elif grouping_dimension and has_series:
+        if prefer_grouped_comparison:
+            candidates.extend(
+                [
+                    _candidate(
+                        "horizontal_bar",
+                        "A ranked horizontal bar keeps the primary grouped comparison readable even when a secondary series exists.",
+                        "high",
+                    ),
+                    _candidate(
+                        "grouped_bar_chart",
+                        "Grouped bars keep the paired measures visible while preserving the ranked segment order.",
+                        "high",
+                    ),
+                ]
+            )
         if {"relationship", "driver", "drivers", "vs", "versus", "correlation"} & tokens:
             candidates.extend(
                 [
@@ -379,6 +417,12 @@ def validate_visual_kind(
     has_relationship = bool(grouping_dimension and comparison_measure and comparison_measure != primary_measure and has_distribution)
     has_matrix = bool(grouping_dimension and breakout_dimension)
     question_tokens = _question_tokens(question)
+    ranking_focus = bool(grouping_dimension and question_tokens & {"which", "largest", "highest", "lowest", "top", "bottom", "longest", "shortest"})
+    explicit_comparison_focus = bool(question_tokens & {"compare", "comparison", "versus", "vs", "difference", "gap"})
+    composition_focus = bool(
+        breakout_dimension
+        and question_tokens & {"mix", "share", "composition", "breakdown", "distribution", "disposition", "follow", "follows"}
+    )
     grouping_lower = (grouping_dimension or "").lower()
     is_funnel_like = bool(
         grouping_dimension
@@ -413,6 +457,10 @@ def validate_visual_kind(
         notes.append("Calendar heatmap requires a usable date field.")
     if normalized == "percent_stacked_bar" and not has_series:
         notes.append("Percent-stacked bars require multi-series composition.")
+    if normalized == "grouped_bar_chart" and composition_focus and not explicit_comparison_focus:
+        notes.append("Grouped bars are not the default when the question is asking for composition within each primary group.")
+    if normalized == "bar_chart" and ranking_focus and grouping_dimension and not explicit_comparison_focus and not breakout_dimension:
+        notes.append("Generic vertical bars are not the default for ranked categorical questions; prefer horizontal bars or lollipop charts.")
     if (
         normalized == "butterfly_chart"
         and question_tokens
@@ -421,6 +469,8 @@ def validate_visual_kind(
         and not (question_tokens & {"compare", "comparison", "versus", "vs", "difference", "gap"})
     ):
         notes.append("Butterfly charts are only recommended when the section is explicitly comparing two cohorts or measures.")
+    if normalized == "butterfly_chart" and ranking_focus and not explicit_comparison_focus and not breakout_dimension:
+        notes.append("Butterfly charts are not the default for ranked questions unless the prompt explicitly asks for a mirrored paired comparison.")
 
     return len(notes) == 0, normalized, notes
 
@@ -444,23 +494,37 @@ def _visual_priority(
     is_row_count = bool(primary_measure and primary_measure.lower() == ROW_COUNT_MEASURE)
     has_distribution = metric_kind == "derived" or (primary_measure is not None and not is_row_count)
     has_series = bool(comparison_measure and comparison_measure != primary_measure) or bool(breakout_dimension)
-    ranking_focus = bool(grouping_dimension and tokens & {"which", "largest", "highest", "lowest", "top", "bottom", "longest", "shortest"})
-    composition_focus = bool(tokens & {"mix", "share", "composition", "breakdown"})
+    ranking_focus = bool(grouping_dimension and tokens & {"which", "largest", "biggest", "highest", "lowest", "top", "bottom", "longest", "shortest"})
+    composition_focus = bool(tokens & {"mix", "share", "composition", "breakdown", "distribution", "disposition", "follow", "follows"})
     distribution_focus = bool(tokens & {"distribution", "spread", "variability", "variance", "percentile"})
     relationship_focus = bool(tokens & {"relationship", "driver", "drivers", "vs", "versus", "correlation"})
-    trend_focus = bool(time_field and tokens & {"trend", "trending", "over", "time", "monthly", "weekly", "daily"})
+    trend_focus = bool(time_field and (tokens & {"trend", "trending", "monthly", "weekly", "daily"} or {"over", "time"} <= tokens))
     benchmark_focus = bool(tokens & {"target", "goal", "variance", "benchmark"})
     process_focus = bool(tokens & {"status", "stage", "stages", "funnel", "journey", "flow"})
     change_focus = bool(tokens & {"change", "delta", "variance"})
     score = 0
-    if preferred_kind and normalized == normalize_visual_kind(preferred_kind):
+    if (
+        preferred_kind
+        and normalized == normalize_visual_kind(preferred_kind)
+        and not _should_override_preferred_visual(
+            preferred_kind,
+            question=question,
+            grouping_dimension=grouping_dimension,
+            breakout_dimension=breakout_dimension,
+        )
+    ):
         score += 120
     if supports_chart(normalized):
         score += 12
     if grouping_dimension and family == "comparison":
         score += 24
     if time_field and family == "trend":
-        score += 26
+        if trend_focus:
+            score += 26
+        elif not grouping_dimension:
+            score += 20
+        else:
+            score += 4
     if has_distribution and family == "distribution":
         score += 18
     if relationship_focus and family == "relationship":
@@ -494,6 +558,32 @@ def _visual_priority(
     tier_score = 0 if getattr(candidate, "tier", "curated") == "curated" else 1
     chart_score = 0 if getattr(candidate, "supports_chart", False) else 1
     return (-score, tier_score, chart_score, normalized)
+
+
+def _should_override_preferred_visual(
+    preferred_kind: str | None,
+    *,
+    question: str | None,
+    grouping_dimension: str | None,
+    breakout_dimension: str | None,
+) -> bool:
+    normalized = normalize_visual_kind(preferred_kind)
+    if not normalized:
+        return False
+
+    tokens = _question_tokens(question)
+    ranking_focus = bool(grouping_dimension and tokens & {"which", "largest", "biggest", "highest", "lowest", "top", "bottom", "longest", "shortest"})
+    composition_focus = bool(tokens & {"mix", "share", "composition", "breakdown", "distribution", "disposition", "follow", "follows"})
+
+    if normalized == "bar_chart" and ranking_focus:
+        return True
+    if breakout_dimension and ranking_focus and not composition_focus and normalized in {
+        "percent_stacked_bar",
+        "stacked_area_chart",
+        "multi_line_chart",
+    }:
+        return True
+    return False
 
 
 def _retier_candidate(candidate: VisualChoiceCandidate, *, tier: str) -> VisualChoiceCandidate:
@@ -538,7 +628,7 @@ def resolve_visual_selection(
         ordered.append(
             _candidate(
                 normalize_visual_kind(preferred_kind),
-                "Preferred visual from the prior storyboard selection.",
+                "Keeps the chart shape already chosen for this section.",
                 "medium",
             )
         )
@@ -606,7 +696,16 @@ def resolve_visual_selection(
                 breakout_dimension=breakout_dimension,
             ),
         )
-        if preferred_kind and preferred_normalized in {normalize_visual_kind(candidate.kind) for candidate in ranked_candidates}:
+        if (
+            preferred_kind
+            and preferred_normalized in {normalize_visual_kind(candidate.kind) for candidate in ranked_candidates}
+            and not _should_override_preferred_visual(
+                preferred_normalized,
+                question=question,
+                grouping_dimension=grouping_dimension,
+                breakout_dimension=breakout_dimension,
+            )
+        ):
             selected_kind = preferred_normalized
             selected_reason = next(
                 (candidate.reason for candidate in ranked_candidates if normalize_visual_kind(candidate.kind) == preferred_normalized),

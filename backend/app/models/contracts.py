@@ -99,6 +99,7 @@ DerivedMetricFormulaKind = Literal[
     "datetime_diff_minutes",
     "datetime_diff_hours",
     "numeric_difference",
+    "numeric_greater_than_share",
     "non_null_rate",
     "categorical_share",
 ]
@@ -266,6 +267,135 @@ class WorkbookSheetOption(StrictModel):
     reasons: list[str] = Field(default_factory=list)
 
 
+class SemanticPackValidationIssue(StrictModel):
+    code: str
+    severity: SeverityLevel = "warning"
+    message: str
+    sheet: str | None = None
+    record_id: str | None = None
+
+
+class SemanticPackSummary(StrictModel):
+    workbook_name: str
+    workbook_version: str
+    subject_area_count: int = 0
+    field_definition_count: int = 0
+    semantic_object_count: int = 0
+    semantic_field_count: int = 0
+    governed_kpi_count: int = 0
+    nlq_example_count: int = 0
+    validation_issue_count: int = 0
+    severity_counts: dict[str, int] = Field(default_factory=dict)
+
+
+class SemanticPackFieldDefinition(StrictModel):
+    field_id: str
+    subject_area: str | None = None
+    subdomain: str | None = None
+    canonical_entity: str | None = None
+    canonical_field_name: str
+    business_label: str
+    business_definition: str
+    data_type: str | None = None
+    semantic_role: str | None = None
+    grain: str | None = None
+    standard_mapping_family: str | None = None
+    common_source_modules: str | None = None
+    join_keys: list[str] = Field(default_factory=list)
+    default_aggregation: str | None = None
+    reporting_group: str | None = None
+    phi_classification: str | None = None
+    coverage_tier: str | None = None
+    curation_priority: str | None = None
+    ai_synonyms: list[str] = Field(default_factory=list)
+    reporting_notes: str | None = None
+
+
+class SemanticPackSemanticObject(StrictModel):
+    object_id: str
+    semantic_domain: str | None = None
+    semantic_object_name: str
+    object_type: str | None = None
+    business_grain: str | None = None
+    description: str
+    source_entities: list[str] = Field(default_factory=list)
+    source_subject_areas: list[str] = Field(default_factory=list)
+    conformed_dimensions: list[str] = Field(default_factory=list)
+    core_date_fields: list[str] = Field(default_factory=list)
+    recommended_measures: list[str] = Field(default_factory=list)
+    recommended_dimensions: list[str] = Field(default_factory=list)
+    default_filters: list[str] = Field(default_factory=list)
+    row_level_security_key: str | None = None
+    pii_profile: str | None = None
+    sample_questions: list[str] = Field(default_factory=list)
+    modeling_notes: str | None = None
+
+
+class SemanticPackSemanticField(StrictModel):
+    semantic_field_id: str
+    semantic_object_name: str
+    semantic_field_name: str
+    field_role: str | None = None
+    display_folder: str | None = None
+    business_label: str
+    source_entity: str | None = None
+    source_field: str | None = None
+    semantic_data_type: str | None = None
+    default_aggregation: str | None = None
+    formula_or_mapping_logic: str | None = None
+    hidden_by_default: bool = False
+    pii_mask_rule: str | None = None
+    common_synonyms: list[str] = Field(default_factory=list)
+    example_question: str | None = None
+    notes: str | None = None
+
+
+class GovernedKpiDefinition(StrictModel):
+    kpi_id: str
+    kpi_name: str
+    subject_area: str | None = None
+    semantic_object_name: str | None = None
+    business_definition: str
+    calculation_logic: str
+    numerator_definition: str | None = None
+    denominator_definition: str | None = None
+    default_time_grain: str | None = None
+    recommended_dimensions: list[str] = Field(default_factory=list)
+    common_filters: list[str] = Field(default_factory=list)
+    data_quality_dependencies: list[str] = Field(default_factory=list)
+    caution_notes: list[str] = Field(default_factory=list)
+    example_nlq: str | None = None
+
+
+class SemanticPackNlqExample(StrictModel):
+    prompt_id: str
+    persona: str | None = None
+    subject_area: str | None = None
+    natural_language_question: str
+    likely_semantic_objects: list[str] = Field(default_factory=list)
+    likely_kpis_or_fields: list[str] = Field(default_factory=list)
+    suggested_filters: list[str] = Field(default_factory=list)
+    output_shape: str | None = None
+    ambiguity_notes: list[str] = Field(default_factory=list)
+
+
+class SemanticPack(StrictModel):
+    title: str = "SemanticPack"
+    workbook_name: str
+    workbook_version: str
+    source_path: str | None = None
+    cached_json_path: str | None = None
+    workbook_notes: dict[str, str] = Field(default_factory=dict)
+    subject_areas: list[str] = Field(default_factory=list)
+    field_definitions: list[SemanticPackFieldDefinition] = Field(default_factory=list)
+    semantic_objects: list[SemanticPackSemanticObject] = Field(default_factory=list)
+    semantic_fields: list[SemanticPackSemanticField] = Field(default_factory=list)
+    governed_kpis: list[GovernedKpiDefinition] = Field(default_factory=list)
+    nlq_examples: list[SemanticPackNlqExample] = Field(default_factory=list)
+    validation_issues: list[SemanticPackValidationIssue] = Field(default_factory=list)
+    generated_at: str = Field(default_factory=utc_now_iso)
+
+
 class ExtractFamilyCandidate(StrictModel):
     label: str
     confidence: ConfidenceLevel = "medium"
@@ -336,6 +466,8 @@ class IngestionAudit(StrictModel):
     detected_table_shape: str = "single_table"
     row_count: int = 0
     column_count: int = 0
+    semantic_pack_candidate: bool = False
+    semantic_pack_summary: SemanticPackSummary | None = None
 
 
 class IngestionPreview(StrictModel):
@@ -350,6 +482,8 @@ class IngestionPreview(StrictModel):
     profileable: bool = True
     blocked: bool = False
     notes: list[str] = Field(default_factory=list)
+    semantic_pack_candidate: bool = False
+    semantic_pack_summary: SemanticPackSummary | None = None
     generated_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -719,6 +853,11 @@ class SemanticField(StrictModel):
     preferred_aggregation: MetricAggregation | None = None
     metric_eligibility: MetricEligibility = "restricted"
     distribution_only: bool = False
+    governed_field_id: str | None = None
+    governed_object_name: str | None = None
+    phi_classification: str | None = None
+    coverage_tier: str | None = None
+    curation_priority: str | None = None
 
 
 class KPIRegistryCandidate(StrictModel):
@@ -759,6 +898,9 @@ class SemanticBenchmarkPolicy(StrictModel):
     benchmark_family: str
     status: SemanticBenchmarkPolicyStatus = "unsupported"
     target_hint: str | None = None
+    target_value: float | None = None
+    lower_bound_value: float | None = None
+    upper_bound_value: float | None = None
     rationale: str
 
 
@@ -776,6 +918,10 @@ class SemanticModel(StrictModel):
     concept_aliases: dict[str, list[str]] = Field(default_factory=dict)
     benchmark_policies: list[SemanticBenchmarkPolicy] = Field(default_factory=list)
     supportability_notes: list[str] = Field(default_factory=list)
+    semantic_pack_name: str | None = None
+    semantic_pack_applied: bool = False
+    semantic_pack_match_count: int = 0
+    semantic_pack_objects: list[str] = Field(default_factory=list)
     assumptions: list[str] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     generated_at: str = Field(default_factory=utc_now_iso)
@@ -1331,6 +1477,7 @@ class AiRuntimeMetadata(StrictModel):
     module_provider_map: dict[str, str] = Field(default_factory=dict)
     module_model_map: dict[str, str] = Field(default_factory=dict)
     module_fallback_reason_map: dict[str, str] = Field(default_factory=dict)
+    module_fallback_confirmed_map: dict[str, bool] = Field(default_factory=dict)
     module_retry_hint_map: dict[str, str] = Field(default_factory=dict)
     actual_usage_by_module: list[ModuleAiUsageSummary] = Field(default_factory=list)
     actual_estimated_cost: float | None = None
@@ -1416,10 +1563,13 @@ class AuditMethodologySummary(StrictModel):
     module_provider_map: dict[str, str] = Field(default_factory=dict)
     module_model_map: dict[str, str] = Field(default_factory=dict)
     module_fallback_reason_map: dict[str, str] = Field(default_factory=dict)
+    module_fallback_confirmed_map: dict[str, bool] = Field(default_factory=dict)
     module_retry_hint_map: dict[str, str] = Field(default_factory=dict)
     actual_usage_by_module: list[ModuleAiUsageSummary] = Field(default_factory=list)
     actual_estimated_cost: float | None = None
     cost_notes: list[str] = Field(default_factory=list)
+    semantic_pack_summary: list[str] = Field(default_factory=list)
+    semantic_pack_validation_summary: list[str] = Field(default_factory=list)
 
 
 class EvaluationOutcome(StrictModel):
@@ -1582,6 +1732,7 @@ class ReportFollowUpTurn(StrictModel):
     edit_proposal: ReportFollowUpEditProposal | None = None
     provider: str | None = None
     model: str | None = None
+    provider_note: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
@@ -1605,11 +1756,14 @@ class SessionState(StrictModel):
     supporting_sheets: list[str] = Field(default_factory=list)
     raw_upload_available: bool = False
     cleaned_dataset_available: bool = False
+    semantic_pack_name: str | None = None
+    semantic_pack_available: bool = False
 
 
 class SessionSnapshot(StrictModel):
     session: SessionState
     ingestion_preview: IngestionPreview | None = None
+    semantic_pack: SemanticPack | None = None
     run_state: RunState | None = None
     readiness_summary: Module1ReadinessSummary | None = None
     profile: DatasetProfile | None = None

@@ -14,6 +14,25 @@ _OPENAI_PRICING_PER_1M: dict[str, tuple[float, float]] = {
 }
 
 _MODULE_KEYS = ("module2", "module3", "module4")
+_LOCAL_OLLAMA_PRESET_MODELS: dict[str, dict[str, str]] = {
+    "local_fast_fallback": {
+        "module2": "phi4:14b",
+        "module3": "phi4:14b",
+        "module4": "phi4:14b",
+    },
+    "local_ollama": {
+        "module2": "phi4:14b",
+        "module3": "phi4:14b",
+        "module4": "phi4:14b",
+    },
+    "local_best_quality": {
+        "module2": "qwen2.5:14b",
+        "module3": "qwen2.5:14b",
+        "module4": "qwen2.5:32b",
+    },
+}
+DEFAULT_OLLAMA_KEEP_ALIVE = "15m"
+DEFAULT_ACCEPTANCE_SEED = 20260405
 
 
 @dataclass(frozen=True)
@@ -26,6 +45,84 @@ class OpenAiUsage:
 def _env(name: str) -> str | None:
     value = os.getenv(name)
     return value.strip() if value and value.strip() else None
+
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    value = _env(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
+def _launcher_env(module_key: str, suffix: str) -> str | None:
+    module_name = module_key.strip().upper()
+    return (
+        _env(f"LAUNCHER_DESIRED_{module_name}_{suffix}")
+        or _env(f"LAUNCHER_EFFECTIVE_{module_name}_{suffix}")
+        or _env(f"LAUNCHER_{module_name}_{suffix}")
+    )
+
+
+def launcher_selected_provider(module_key: str) -> str | None:
+    provider = _launcher_env(module_key, "PROVIDER")
+    return provider.strip().lower() if provider else None
+
+
+def local_ollama_model_for_module(module_key: str, fallback: str) -> str:
+    launcher_provider = launcher_selected_provider(module_key)
+    launcher_model = _launcher_env(module_key, "MODEL")
+    if launcher_provider == "ollama" and launcher_model:
+        return launcher_model
+    preset_key = (_env("LAUNCHER_AI_PRESET") or "").strip().lower()
+    preset_models = _LOCAL_OLLAMA_PRESET_MODELS.get(preset_key)
+    if preset_models:
+        return preset_models.get(module_key, fallback)
+    return fallback
+
+
+def launcher_module_is_locked_to_ollama(module_key: str) -> bool:
+    return launcher_selected_provider(module_key) == "ollama"
+
+
+def ollama_keep_alive() -> str:
+    return _env("OLLAMA_KEEP_ALIVE") or DEFAULT_OLLAMA_KEEP_ALIVE
+
+
+def acceptance_seed(default: int | None = DEFAULT_ACCEPTANCE_SEED) -> int | None:
+    raw_value = _env("WORKFLOW_ACCEPTANCE_SEED") or _env("ACCEPTANCE_SEED")
+    acceptance_mode = _env("WORKFLOW_ACCEPTANCE_MODE")
+    enabled = (
+        _env_flag("WORKFLOW_ACCEPTANCE_MODE")
+        or _env_flag("PLAYWRIGHT_WORKFLOW_ACCEPTANCE")
+        or (acceptance_mode is not None and acceptance_mode.strip().lower() not in {"0", "false", "no", "off"})
+        or raw_value is not None
+    )
+    if not enabled:
+        return None
+    if raw_value is None:
+        return default
+    try:
+        return int(raw_value)
+    except ValueError:
+        return default
+
+
+def resolved_acceptance_seed(*explicit_env_names: str, default: int | None = DEFAULT_ACCEPTANCE_SEED) -> int | None:
+    fallback_seed = acceptance_seed(default)
+    for env_name in explicit_env_names:
+        value = _env(env_name)
+        if value is None:
+            continue
+        try:
+            return int(value)
+        except ValueError:
+            return fallback_seed
+    return fallback_seed
 
 
 def extract_openai_usage(payload: object) -> OpenAiUsage | None:
@@ -78,6 +175,9 @@ def launcher_runtime_from_env() -> AiRuntimeMetadata:
     desired_model_map: dict[str, str] = {}
     provider_map: dict[str, str] = {}
     model_map: dict[str, str] = {}
+    fallback_reason_map: dict[str, str] = {}
+    fallback_confirmed_map: dict[str, bool] = {}
+    retry_hint_map: dict[str, str] = {}
     for module_key in _MODULE_KEYS:
         desired_provider = _env(f"LAUNCHER_DESIRED_{module_key.upper()}_PROVIDER") or _env(
             f"LAUNCHER_{module_key.upper()}_PROVIDER"
@@ -99,6 +199,14 @@ def launcher_runtime_from_env() -> AiRuntimeMetadata:
             provider_map[module_key] = effective_provider
         if effective_model:
             model_map[module_key] = effective_model
+        fallback_reason = _env(f"LAUNCHER_{module_key.upper()}_FALLBACK_REASON")
+        retry_hint = _env(f"LAUNCHER_{module_key.upper()}_RETRY_HINT")
+        if fallback_reason:
+            fallback_reason_map[module_key] = fallback_reason
+        if _env_flag(f"LAUNCHER_{module_key.upper()}_FALLBACK_CONFIRMED"):
+            fallback_confirmed_map[module_key] = True
+        if retry_hint:
+            retry_hint_map[module_key] = retry_hint
     return AiRuntimeMetadata(
         launcher_selection=_env("LAUNCHER_AI_PRESET"),
         selection_source=_env("LAUNCHER_SELECTION_SOURCE"),
@@ -106,8 +214,40 @@ def launcher_runtime_from_env() -> AiRuntimeMetadata:
         desired_module_model_map=desired_model_map,
         module_provider_map=provider_map,
         module_model_map=model_map,
+        module_fallback_reason_map=fallback_reason_map,
+        module_fallback_confirmed_map=fallback_confirmed_map,
+        module_retry_hint_map=retry_hint_map,
         cost_notes=[item for item in (_env("LAUNCHER_COST_NOTE"), _env("LAUNCHER_QUALITY_NOTE")) if item],
     )
+
+
+def overlay_launcher_runtime(runtime: AiRuntimeMetadata | None, launcher_runtime: AiRuntimeMetadata | None = None) -> AiRuntimeMetadata:
+    launch = launcher_runtime or launcher_runtime_from_env()
+    if runtime is None:
+        return launch
+
+    merged = runtime.model_copy(deep=True)
+    if launch.launcher_selection is not None:
+        merged.launcher_selection = launch.launcher_selection
+    if launch.selection_source is not None:
+        merged.selection_source = launch.selection_source
+    if launch.desired_module_provider_map:
+        merged.desired_module_provider_map.update(launch.desired_module_provider_map)
+    if launch.desired_module_model_map:
+        merged.desired_module_model_map.update(launch.desired_module_model_map)
+    if launch.module_provider_map:
+        merged.module_provider_map.update(launch.module_provider_map)
+    if launch.module_model_map:
+        merged.module_model_map.update(launch.module_model_map)
+    if launch.module_fallback_reason_map:
+        merged.module_fallback_reason_map.update(launch.module_fallback_reason_map)
+    if launch.module_fallback_confirmed_map:
+        merged.module_fallback_confirmed_map.update(launch.module_fallback_confirmed_map)
+    if launch.module_retry_hint_map:
+        merged.module_retry_hint_map.update(launch.module_retry_hint_map)
+    if launch.cost_notes:
+        merged.cost_notes = list(launch.cost_notes)
+    return merged
 
 
 def merge_module_usage(

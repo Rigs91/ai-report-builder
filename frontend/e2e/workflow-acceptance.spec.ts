@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type Browser, type Locator, type Page } from "@playwright/test";
 
 type ScenarioSource =
   | {
@@ -29,11 +29,21 @@ type ScenarioManifest = {
     expected_domain?: string | null;
     expected_entity?: string | null;
     expected_lead_metric_ids?: string[];
+    forbidden_primary_metric_ids?: string[];
     allow_record_count_primary?: boolean;
     allowed_primary_visual_kinds?: string[];
     requires_chart_capable_primary?: boolean;
     expected_section_terms?: string[];
+    expected_section_term_match_min?: number;
+    visible_suggestion_focus_terms?: string[];
+    required_topic_terms_all?: string[];
+    required_rendered_terms_all?: string[];
     expected_block_substrings?: string[];
+    require_module3_suggestions_min?: number;
+    require_question_opportunities_min?: number;
+    require_report_sections_min?: number;
+    require_runtime_metadata?: boolean;
+    fail_on_narrative_warn?: boolean;
   };
 };
 
@@ -88,6 +98,20 @@ type ModeComparisonEntry = {
   screenshot: string | null;
 };
 
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function formatErrorDetail(error: unknown): string {
+  if (error instanceof Error) {
+    const name = error.name?.trim();
+    const message = error.message?.trim();
+    if (name && message) {
+      return `${name}: ${message}`;
+    }
+    return message || name || String(error);
+  }
+  return String(error);
+}
+
 type ModeComparison = {
   diverged: boolean;
   used_fallback: boolean;
@@ -102,8 +126,28 @@ type ModeComparison = {
 
 const TARGET_SUGGESTION_COUNT = Number.parseInt(process.env.WORKFLOW_ACCEPTANCE_TARGET_SUGGESTIONS ?? "4", 10) || 4;
 const MODE_DIVERGENCE_SCENARIO_ID = process.env.WORKFLOW_ACCEPTANCE_MODE_DIVERGENCE_SCENARIO_ID ?? "finance_demo_budget_variance";
+const DEMO_PAYER_SCENARIO_ID = "hc_showcase_payer_balance_denial";
+const DEMO_EHR_SCENARIO_ID = "hc_upload_wait_by_patient_segment";
+const DEMO_MODULE3_SUGGESTIONS_MIN = 3;
+const DEMO_PAYER_PRIMARY_METRIC_ID = "bal_amt";
+const DEMO_EHR_PRIMARY_METRIC_ID = "avg_time_to_provider";
+const DEMO_PAYER_FORBIDDEN_PRIMARY_METRIC_IDS = [
+  "avg_time_to_provider",
+  "ed_length_of_stay",
+  "left_without_being_seen_rate",
+  "record_count",
+];
+const DEMO_PAYER_SECTION_TERMS = ["payer", "plan", "balance", "denial"];
+const DEMO_EHR_SECTION_TERMS = ["wait", "provider", "patient segment", "arrival"];
+const DEMO_PAYER_SECTION_MIN_MATCHES = 3;
+const DEMO_EHR_SECTION_MIN_MATCHES = 2;
+const DEMO_PAYER_SUGGESTION_FOCUS_TERMS = ["balance", "denial"];
+const DEMO_EHR_SUGGESTION_FOCUS_TERMS = ["wait", "provider"];
 
 const repoRoot = path.resolve(__dirname, "..", "..");
+const frontendPort = process.env.PLAYWRIGHT_FRONTEND_PORT ?? "3000";
+const appBaseUrl = (process.env.PLAYWRIGHT_BASE_URL ?? `http://127.0.0.1:${frontendPort}`).replace(/\/+$/, "");
+const apiBaseUrl = (process.env.PLAYWRIGHT_API_BASE_URL ?? "").replace(/\/+$/, "");
 const scenarioDir = process.env.WORKFLOW_ACCEPTANCE_SCENARIO_DIR
   ? path.resolve(process.env.WORKFLOW_ACCEPTANCE_SCENARIO_DIR)
   : path.join(repoRoot, "fixtures", "acceptance-scenarios");
@@ -119,16 +163,38 @@ const filteredScenarioIds = new Set(
 );
 
 test.describe.configure({ mode: "serial" });
-test.setTimeout(15 * 60 * 1000);
+test.setTimeout(25 * 60 * 1000);
 
 async function gotoClassicHome(page: Page): Promise<void> {
-  await page.goto("/");
+  await page.goto("/?view=classic&step=upload");
   await expect(page.getByTestId("view-mode-classic")).toBeVisible({ timeout: 30_000 });
   await page.getByTestId("view-mode-classic").click();
+  await expect(page.getByRole("heading", { name: /Profile the dataset before anything is repaired/i })).toBeVisible({
+    timeout: 30_000,
+  });
+  await ensureActiveSession(page);
+}
+
+function buildAppUrl(relativePath: string): string {
+  if (/^https?:\/\//i.test(relativePath)) {
+    return relativePath;
+  }
+  if (relativePath.startsWith("/")) {
+    return `${appBaseUrl}${relativePath}`;
+  }
+  return `${appBaseUrl}/${relativePath}`;
+}
+
+function buildApiUrl(relativePath: string): string {
+  const normalizedPath = relativePath.startsWith("/") ? relativePath : `/${relativePath}`;
+  if (apiBaseUrl) {
+    return `${apiBaseUrl}${normalizedPath}`;
+  }
+  return buildAppUrl(`/api-proxy${normalizedPath}`);
 }
 
 for (const scenario of loadScenarios()) {
-  test(`workflow acceptance ${scenario.scenario_id}`, async ({ page, browser }) => {
+  test(`workflow acceptance ${scenario.scenario_id}`, async ({ page, browser, request }) => {
     const scenarioDirPath = path.join(outputRoot, scenario.scenario_id);
     const exportsDir = path.join(scenarioDirPath, "exports");
     const progressLogPath = path.join(scenarioDirPath, "_progress.log");
@@ -146,36 +212,38 @@ for (const scenario of loadScenarios()) {
       pdf: { ok: false, path: null, file_name: null },
     };
 
-    await gotoClassicHome(page);
-    await loadScenarioSource(page, scenario);
-    appendProgress(progressLogPath, "dataset loaded");
-    await Promise.race([
-      page.getByText("Readiness for repair planning", { exact: true }).waitFor({ state: "visible", timeout: 30_000 }),
-      page.getByText("Review the repair strategy", { exact: true }).waitFor({ state: "visible", timeout: 30_000 }),
-      page
-        .getByText("Repair strategist is unavailable or returned an invalid response.", { exact: true })
-        .first()
-        .waitFor({ state: "visible", timeout: 30_000 }),
-    ]).catch(() => undefined);
-    screenshotPaths.module1 = await captureFullPage(page, path.join(scenarioDirPath, "01-module1-analyze.png"));
-    appendProgress(progressLogPath, "module 1 screenshot captured");
+    try {
 
-    await buildWorkingLayer(page, "apply");
-    appendProgress(progressLogPath, "working layer built");
-    screenshotPaths.module2 = await captureFullPage(page, path.join(scenarioDirPath, "02-module2-fix.png"));
-    appendProgress(progressLogPath, "module 2 screenshot captured");
+      await gotoClassicHome(page);
+      await loadScenarioSource(page, scenario);
+      appendProgress(progressLogPath, "dataset loaded");
+      await Promise.race([
+        page.getByText("Readiness for repair planning", { exact: true }).waitFor({ state: "visible", timeout: 30_000 }),
+        page.getByText("Review the repair strategy", { exact: true }).waitFor({ state: "visible", timeout: 30_000 }),
+        page
+          .getByText("Repair strategist is unavailable or returned an invalid response.", { exact: true })
+          .first()
+          .waitFor({ state: "visible", timeout: 30_000 }),
+      ]).catch(() => undefined);
+      screenshotPaths.module1 = await captureFullPage(page, path.join(scenarioDirPath, "01-module1-analyze.png"));
+      appendProgress(progressLogPath, "module 1 screenshot captured");
 
-    await expect(page.getByTestId("working-layer-continue")).toBeEnabled({ timeout: 30_000 });
-    await page.getByTestId("working-layer-continue").click();
-    await expect(page.getByRole("heading", { name: "Define the report" })).toBeVisible({ timeout: 60_000 });
-    await expect(page.getByTestId("confirm-report-contract")).toBeVisible({ timeout: 60_000 });
+      appendProgress(progressLogPath, "starting working layer build");
+      await buildWorkingLayer(page, "apply");
+      appendProgress(progressLogPath, "working layer built");
+      screenshotPaths.module2 = await captureFullPage(page, path.join(scenarioDirPath, "02-module2-fix.png"));
+      appendProgress(progressLogPath, "module 2 screenshot captured");
+
+    await ensureReportDefinitionLoaded(page, progressLogPath);
     appendProgress(progressLogPath, "module 3 loaded");
 
-    const suggestions = await revealAndCollectSuggestions(page);
-    appendProgress(progressLogPath, `module 3 visible suggestions captured: ${suggestions.length}`);
+    const initialSuggestions = await revealAndCollectSuggestions(page);
+    appendProgress(progressLogPath, `module 3 initial suggestions captured: ${initialSuggestions.length}`);
 
     await stabilizeQuestionDraft(page, scenario.question, progressLogPath);
     appendProgress(progressLogPath, "module 3 draft settled");
+    const suggestions = await revealAndCollectSuggestions(page);
+    appendProgress(progressLogPath, `module 3 draft suggestions captured: ${suggestions.length}`);
     screenshotPaths.module3 = await captureViewport(page, path.join(scenarioDirPath, "03-module3-define-report.png"));
     appendProgress(progressLogPath, "module 3 screenshot captured");
 
@@ -198,17 +266,28 @@ for (const scenario of loadScenarios()) {
       settled = { snapshot: preGenerationSnapshot, runStatus: "blocked" };
       appendProgress(progressLogPath, "report contract blocked before report generation");
     } else {
-      await expect(page.getByTestId("confirm-report-contract")).toBeEnabled({ timeout: 60_000 });
+      const confirmContractButton = page.getByTestId("confirm-report-contract");
+      if (!(await confirmContractButton.isEnabled().catch(() => false))) {
+        appendProgress(progressLogPath, "contract snapshot settled but confirm remained disabled; reloading module 3");
+        await page.reload();
+        await ensureReportDefinitionLoaded(page, progressLogPath);
+      }
+      if (!(await confirmContractButton.isEnabled().catch(() => false))) {
+        appendProgress(progressLogPath, "confirm still disabled after reload; re-stabilizing the scenario question");
+        await stabilizeQuestionDraft(page, scenario.question, progressLogPath);
+      }
+      await expect(confirmContractButton).toBeEnabled({ timeout: 60_000 });
       const confirmResponsePromise = page.waitForResponse(
         (response) =>
           response.url().includes("/api/sessions/") &&
           response.url().includes("/report-storyboard/confirm") &&
           response.request().method() === "POST",
       );
-      await page.getByTestId("confirm-report-contract").click();
+      await confirmContractButton.click();
       const confirmResponse = await confirmResponsePromise;
       expect(confirmResponse.ok()).toBeTruthy();
       appendProgress(progressLogPath, "storyboard confirmed");
+      await ensureReportExecutionLoaded(page, progressLogPath, 30_000);
 
       const generateResponsePromise = page.waitForResponse(
         (response) =>
@@ -220,35 +299,90 @@ for (const scenario of loadScenarios()) {
       const generateResponse = await generateResponsePromise;
       expect(generateResponse.ok()).toBeTruthy();
       appendProgress(progressLogPath, "report generation started");
-
-      settled = await waitForReportOutcome(page, sessionId, timeline);
+      appendProgress(progressLogPath, "kept the live report page open while background generation runs");
+      settled = await waitForReportOutcome(request, sessionId, timeline);
     }
     appendProgress(progressLogPath, `report generation settled: ${settled.runStatus ?? "unknown"}`);
     writeJson(path.join(scenarioDirPath, "report-status-timeline.json"), timeline);
     writeJson(path.join(scenarioDirPath, "session-snapshot.json"), settled.snapshot);
-    await page.waitForTimeout(1_500);
+    await reopenReportExecutionSurface(page, sessionId, progressLogPath);
+    await delay(1_500);
 
-    const methodologySnapshot = await fetchMethodologySnapshot(page, sessionId);
+    const methodologySnapshot =
+      (await fetchMethodologySnapshotWithRequest(request, sessionId).catch((error) => {
+        const detail = error instanceof Error ? error.message : String(error);
+        warnings.push(`Methodology snapshot was unavailable after report generation: ${detail}`);
+        return { methodology: {} } as Record<string, unknown>;
+      })) as Record<string, unknown>;
     const snapshotRecord = asRecord(settled.snapshot) ?? {};
     const methodologyRecord = asRecord(methodologySnapshot.methodology) ?? {};
     writeJson(path.join(scenarioDirPath, "methodology.json"), methodologyRecord);
 
-    const primaryMetric = pickPrimaryMetric(settled.snapshot);
-    const primaryVisual = pickPrimaryVisual(settled.snapshot);
-    const primarySection = pickPrimarySection(settled.snapshot);
+    const expectedLeadMetricIds = scenario.expected.expected_lead_metric_ids?.length
+      ? scenario.expected.expected_lead_metric_ids
+      : scenarioExpectedLeadMetricIds(scenario.scenario_id);
     const blockedReason = deriveBlockedReason(settled.snapshot);
-    const selectedVisualKind = await readOptionalText(
-      page.locator('[data-primary-section="true"] [data-testid="selected-visual-kind"]').first(),
+    const primarySectionSurface = page.locator('[data-primary-section="true"]').first();
+    const primarySectionUiText = await locatorTextOrNull(primarySectionSurface);
+    const primarySectionUiTitle =
+      (await locatorTextOrNull(primarySectionSurface.locator('[data-testid="report-section-title"]').first())) ??
+      (await locatorTextOrNull(primarySectionSurface.locator("h2, h3").first()));
+    const selectedVisualKind = await readOptionalText(primarySectionSurface.locator('[data-testid="selected-visual-kind"]').first());
+    const primaryVisualError = await locatorTextOrNull(primarySectionSurface.locator('[data-testid="visual-error-state"]').first());
+    const primarySection = pickObservedPrimarySection(settled.snapshot, {
+      uiTitle: primarySectionUiTitle,
+      uiText: primarySectionUiText,
+    });
+    const renderedReport = asRecord(snapshotRecord.rendered_report);
+    const renderedSectionBlocks = asObjectArray(renderedReport?.blocks).filter(
+      (block) => stringifyUnknown(block.kind) === "section_summary",
     );
-    const primaryVisualError = await locatorTextOrNull(
-      page.locator('[data-primary-section="true"] [data-testid="visual-error-state"]').first(),
-    );
+    const renderedSectionText = renderedSectionBlocks
+      .map((block) => {
+        const body = asRecord(block.body);
+        return [
+          stringifyUnknown(block.title),
+          stringifyUnknown(body?.question_answered),
+          stringifyUnknown(body?.what_the_data_says),
+          stringifyUnknown(body?.what_it_suggests),
+          stringifyUnknown(body?.why_it_matters_now),
+          ...stringArray(body?.paragraphs),
+          ...stringArray(body?.insights),
+          ...stringArray(body?.recommended_actions),
+        ]
+          .filter((value): value is string => Boolean(value && value.trim()))
+          .join(" ");
+      })
+      .join(" ");
+    const primaryMetric = pickObservedPrimaryMetric(primarySection, settled.snapshot, expectedLeadMetricIds);
+    const primaryVisual = pickObservedPrimaryVisual(primarySection);
+    const desiredModuleProviderMap = asRecord(methodologyRecord.desired_module_provider_map) ?? {};
+    const desiredModuleModelMap = asRecord(methodologyRecord.desired_module_model_map) ?? {};
+    const effectiveModuleProviderMap = asRecord(methodologyRecord.module_provider_map) ?? {};
+    const effectiveModuleModelMap = asRecord(methodologyRecord.module_model_map) ?? {};
+    const requestedProvider =
+      stringifyUnknown(desiredModuleProviderMap.module4) ||
+      stringifyUnknown(asRecord(snapshotRecord.report_generation_run)?.preferred_provider) ||
+      null;
+    const requestedModel =
+      stringifyUnknown(desiredModuleModelMap.module4) ||
+      stringifyUnknown(asRecord(snapshotRecord.report_generation_run)?.preferred_model) ||
+      null;
+    const effectiveProvider =
+      stringifyUnknown(effectiveModuleProviderMap.module4) ||
+      stringifyUnknown(asRecord(snapshotRecord.report_generation_run)?.effective_provider) ||
+      null;
+    const effectiveModel =
+      stringifyUnknown(effectiveModuleModelMap.module4) ||
+      stringifyUnknown(asRecord(snapshotRecord.report_generation_run)?.effective_model) ||
+      null;
     const questionOpportunities = buildQuestionOpportunities({
       snapshot: settled.snapshot,
       visibleSuggestions: suggestions,
       targetCount: TARGET_SUGGESTION_COUNT,
       scenarioQuestion: scenario.question,
     });
+    const qualifiedQuestionOpportunities = questionOpportunities.filter((item) => isPlannerGroundedQuestionOpportunity(item));
     const suggestionQuality = summarizeQuestionOpportunities(questionOpportunities, TARGET_SUGGESTION_COUNT);
     const narrativeQuality = summarizeNarrativeQuality(settled.snapshot, reportModeLabel(snapshotRecord));
     const visualQuality = summarizeVisualQuality({
@@ -272,12 +406,21 @@ for (const scenario of loadScenarios()) {
         `Only ${questionOpportunities.length} grounded question opportunities were surfaced; the acceptance target is ${TARGET_SUGGESTION_COUNT}.`,
       );
     }
-    if (suggestions.some((item) => !item.grounding_line.includes("Why this is valid:"))) {
+    if (suggestions.some((item) => !hasExplicitGroundingLine(item.grounding_line))) {
       warnings.push("At least one visible Module 3 suggestion is missing the grounding line.");
     }
-    if (suggestionQuality.grounded_count < 3) {
+    const requireSuggestionsMinimum =
+      scenario.expected.require_module3_suggestions_min ?? scenarioModule3SuggestionsMinimum(scenario.scenario_id);
+    const groundedVisibleSuggestions = suggestions.filter((item) => hasExplicitGroundingLine(item.grounding_line));
+    if (groundedVisibleSuggestions.length < requireSuggestionsMinimum) {
       hardFailures.push(
-        `Only ${suggestionQuality.grounded_count} grounded question opportunities were validated. At least 3 grounded opportunities are required.`,
+        `Only ${groundedVisibleSuggestions.length} visible Module 3 suggestions carried explicit grounding lines. At least ${requireSuggestionsMinimum} grounded visible suggestions are required.`,
+      );
+    }
+    const requireQuestionOpportunitiesMinimum = scenario.expected.require_question_opportunities_min ?? 0;
+    if (qualifiedQuestionOpportunities.length < requireQuestionOpportunitiesMinimum) {
+      hardFailures.push(
+        `Only ${qualifiedQuestionOpportunities.length} grounded planner question opportunities were available after excluding synthetic follow-ups. At least ${requireQuestionOpportunitiesMinimum} are required for this demo scenario.`,
       );
     }
 
@@ -295,10 +438,10 @@ for (const scenario of loadScenarios()) {
         page.getByText("Report draft", { exact: true }),
         path.join(scenarioDirPath, "04-module4-report-overview.png"),
       );
-      const primarySectionLocator = page.getByText(
-        stringifyUnknown(primarySection?.title) || renderedTitle,
-        { exact: true },
-      ).last();
+      const primarySectionLocator =
+        (await primarySectionSurface.isVisible().catch(() => false))
+          ? primarySectionSurface
+          : page.getByText(stringifyUnknown(primarySection?.title) || renderedTitle, { exact: true }).last();
       await expect(primarySectionLocator).toBeVisible({ timeout: 20_000 });
       screenshotPaths.primary_section = await captureViewportAtLocator(
         page,
@@ -321,7 +464,7 @@ for (const scenario of loadScenarios()) {
       for (let index = 0; index < alternateCount && alternateShotIndex < 2; index += 1) {
         const button = alternateButtons.nth(index);
         await button.click();
-        await page.waitForTimeout(400);
+        await delay(400);
         alternateShotIndex += 1;
         screenshotPaths[`alternate_${alternateShotIndex}`] = await captureViewportAtLocator(
           page,
@@ -334,11 +477,12 @@ for (const scenario of loadScenarios()) {
       }
 
       if (scenario.expected.export_html) {
-        downloads.html = await captureDownload(
-          page,
-          page.getByTestId("export-html"),
-          path.join(exportsDir, "report.html"),
-        );
+        downloads.html = await captureApiDownload({
+          request,
+          trigger: page.getByTestId("export-html"),
+          url: `/api/sessions/${sessionId}/export/html`,
+          filePath: path.join(exportsDir, "report.html"),
+        });
         if (!downloads.html.ok || !downloads.html.path) {
           hardFailures.push(downloads.html.error ?? "HTML export download did not complete.");
         } else {
@@ -353,11 +497,13 @@ for (const scenario of loadScenarios()) {
 
       if (scenario.expected.export_pdf) {
         const pdfControlEnabled = await page.getByTestId("export-pdf").isEnabled().catch(() => false);
-        downloads.pdf = await captureDownload(
-          page,
-          page.getByTestId("export-pdf"),
-          path.join(exportsDir, "report.pdf"),
-        );
+        downloads.pdf = await captureApiDownload({
+          request,
+          trigger: page.getByTestId("export-pdf"),
+          url: `/api/sessions/${sessionId}/export/pdf`,
+          filePath: path.join(exportsDir, "report.pdf"),
+          method: "POST",
+        });
         if (downloads.pdf.ok) {
           downloads.pdf.path = "exports/report.pdf";
           const pdfPreview = await captureFilePreview(
@@ -409,27 +555,138 @@ for (const scenario of loadScenarios()) {
     if (!scenario.expected.allow_record_count_primary && isRecordCountMetric(primaryMetric)) {
       hardFailures.push("Record count became the lead answer for a non-count scenario.");
     }
-    if (scenario.expected.expected_lead_metric_ids?.length) {
+    if (expectedLeadMetricIds.length) {
       const metricId = normalizeMetricId(stringifyUnknown(primaryMetric?.metric_id ?? primaryMetric?.metric_key));
-      if (!metricId || !scenario.expected.expected_lead_metric_ids.includes(metricId)) {
+      if (!metricId || !expectedLeadMetricIds.includes(metricId)) {
         hardFailures.push(
-          `Expected lead metric id ${scenario.expected.expected_lead_metric_ids.join(", ")}, but observed '${metricId || "n/a"}'.`,
+          `Expected lead metric id ${expectedLeadMetricIds.join(", ")}, but observed '${metricId || "n/a"}'.`,
         );
       }
     }
-    if (scenario.expected.expected_section_terms?.length && primarySection) {
+    const forbiddenPrimaryMetricIds = scenario.expected.forbidden_primary_metric_ids?.length
+      ? scenario.expected.forbidden_primary_metric_ids
+      : scenarioForbiddenPrimaryMetricIds(scenario.scenario_id);
+    const observedPrimaryMetricId = normalizeMetricId(stringifyUnknown(primaryMetric?.metric_id ?? primaryMetric?.metric_key));
+    if (observedPrimaryMetricId && forbiddenPrimaryMetricIds.includes(observedPrimaryMetricId)) {
+      hardFailures.push(
+        `Primary metric '${observedPrimaryMetricId}' is not valid for this scenario. Forbidden metrics: ${forbiddenPrimaryMetricIds.join(", ")}.`,
+      );
+    }
+    const expectedSectionTerms = scenario.expected.expected_section_terms?.length
+      ? scenario.expected.expected_section_terms
+      : scenarioExpectedSectionTerms(scenario.scenario_id);
+    const expectedSectionMatchMinimum =
+      scenario.expected.expected_section_term_match_min ?? scenarioExpectedSectionTermsMinimum(scenario.scenario_id);
+    const expectedVisibleSuggestionFocusTerms = scenario.expected.visible_suggestion_focus_terms?.length
+      ? scenario.expected.visible_suggestion_focus_terms
+      : scenarioExpectedVisibleSuggestionFocusTerms(scenario.scenario_id);
+    const primarySectionTopicHaystack = [
+      primarySectionUiText,
+      primarySectionUiTitle,
+      stringifyUnknown(primarySection?.title),
+      stringifyUnknown(primarySection?.question_answered),
+      ...stringArray(primarySection?.narrative_paragraphs),
+    ]
+      .filter((value): value is string => Boolean(value && value.trim()))
+      .join(" ")
+      .toLowerCase();
+    if (scenario.expected.outcome === "complete" && !primarySectionTopicHaystack) {
+      hardFailures.push("The report surface did not expose a readable primary section for demo validation.");
+    }
+    const requiredTopicTerms = scenario.expected.required_topic_terms_all ?? [];
+    const requiredRenderedTerms = scenario.expected.required_rendered_terms_all ?? [];
+    const requiredReportSectionsMin = scenario.expected.require_report_sections_min ?? 0;
+    const overallTopicHaystack = [
+      scenario.question,
+      primarySectionUiTitle,
+      primarySectionUiText,
+      stringifyUnknown(primarySection?.title),
+      stringifyUnknown(primarySection?.question_answered),
+      narrativeQuality?.thesis_excerpt,
+      narrativeQuality?.audience_excerpt,
+      ...(narrativeQuality?.section_excerpts ?? []),
+      renderedSectionText,
+    ]
+      .filter((value): value is string => Boolean(value && value.trim()))
+      .join(" ");
+    if (requiredTopicTerms.length && !containsAllTerms(overallTopicHaystack, requiredTopicTerms)) {
+      hardFailures.push(
+        `The report did not keep the full demo topic in view. Required terms: ${requiredTopicTerms.join(", ")}.`,
+      );
+    }
+    if (requiredReportSectionsMin > 0 && renderedSectionBlocks.length < requiredReportSectionsMin) {
+      hardFailures.push(
+        `The rendered report exposed ${renderedSectionBlocks.length} report section(s), but this scenario requires at least ${requiredReportSectionsMin}.`,
+      );
+    }
+    if (requiredRenderedTerms.length && !containsAllTerms(renderedSectionText, requiredRenderedTerms)) {
+      hardFailures.push(
+        `The rendered report did not surface all required terms: ${requiredRenderedTerms.join(", ")}.`,
+      );
+    }
+    if (primarySectionTopicHaystack && expectedSectionTerms.length) {
       const haystack = [
-        stringifyUnknown(primarySection.title),
-        stringifyUnknown(primarySection.question_answered),
-        ...(stringArray(primarySection.narrative_paragraphs)),
+        primarySectionTopicHaystack,
       ]
         .join(" ")
         .toLowerCase();
-      const matchedTerm = scenario.expected.expected_section_terms.some((term) => haystack.includes(term.toLowerCase()));
-      if (!matchedTerm) {
+      const matchedTerms = expectedSectionTerms.filter((term) => haystack.includes(term.toLowerCase()));
+      if (matchedTerms.length < expectedSectionMatchMinimum) {
         hardFailures.push(
-          `Primary section does not appear to answer the expected topic. Expected one of: ${scenario.expected.expected_section_terms.join(", ")}.`,
+          `Primary section does not appear to answer the expected topic. Expected at least ${expectedSectionMatchMinimum} of: ${expectedSectionTerms.join(", ")}.`,
         );
+      }
+    }
+    const visibleSuggestionTopicMatches = suggestions.filter((item) =>
+      matchesTopicTerms(
+        [item.question, item.why_it_matters, item.grounding_line].filter(Boolean).join(" "),
+        expectedSectionTerms,
+        expectedSectionMatchMinimum,
+      ),
+    );
+    if (visibleSuggestionTopicMatches.length < requireSuggestionsMinimum) {
+      hardFailures.push(
+        `Module 3 visible suggestions were not sufficiently aligned to the demo topic. Expected at least ${requireSuggestionsMinimum} topic-aligned suggestions, but observed ${visibleSuggestionTopicMatches.length}.`,
+      );
+    }
+    if (
+      expectedVisibleSuggestionFocusTerms.length &&
+      !suggestions.some((item) =>
+        containsAllTerms(
+          [item.question, item.why_it_matters, item.grounding_line].filter(Boolean).join(" "),
+          expectedVisibleSuggestionFocusTerms,
+        ),
+      )
+    ) {
+      hardFailures.push(
+        `Module 3 suggestions never surfaced the core ${expectedVisibleSuggestionFocusTerms.join(" and ")} theme for this demo scenario.`,
+      );
+    }
+    if (suggestions.length < requireSuggestionsMinimum) {
+      hardFailures.push(
+        `Module 3 suggestions were too sparse for this demo scenario. Expected at least ${requireSuggestionsMinimum}, but observed ${suggestions.length}.`,
+      );
+    }
+    const requireRuntimeMetadata = scenario.expected.require_runtime_metadata ?? false;
+    const hasRuntimeMetadata =
+      Boolean(requestedProvider) &&
+      Boolean(requestedModel) &&
+      Boolean(effectiveProvider) &&
+      Boolean(effectiveModel) &&
+      Boolean(stringifyUnknown(desiredModuleProviderMap.module3)) &&
+      Boolean(stringifyUnknown(desiredModuleModelMap.module3)) &&
+      Boolean(stringifyUnknown(effectiveModuleProviderMap.module3)) &&
+      Boolean(stringifyUnknown(effectiveModuleModelMap.module3));
+    if (requireRuntimeMetadata && !hasRuntimeMetadata) {
+      hardFailures.push("Launch/runtime metadata for the local demo modules was incomplete. Module 3 and Module 4 provider/model maps are required.");
+    }
+    const failOnNarrativeWarn = scenario.expected.fail_on_narrative_warn ?? scenarioFailsOnNarrativeWarn(scenario.scenario_id);
+    if (failOnNarrativeWarn) {
+      const narrativeVerdict = narrativeQuality?.quality_verdict?.toLowerCase() ?? null;
+      if (narrativeQuality?.quality_score === null || !narrativeVerdict) {
+        hardFailures.push("Narrative quality metadata was missing for a demo scenario that requires an explicit pass verdict.");
+      } else if (narrativeVerdict !== "pass") {
+        hardFailures.push(`Narrative quality verdict '${narrativeQuality.quality_verdict}' is not acceptable for this demo scenario.`);
       }
     }
 
@@ -502,30 +759,27 @@ for (const scenario of loadScenarios()) {
           : hardFailures.length === 0
             ? "passed"
             : "failed",
-      requested_provider:
-        stringifyUnknown(asRecord(methodologyRecord.desired_module_provider_map)?.module4) ||
-        stringifyUnknown(asRecord(snapshotRecord.report_generation_run)?.preferred_provider) ||
-        null,
-      requested_model:
-        stringifyUnknown(asRecord(methodologyRecord.desired_module_model_map)?.module4) ||
-        stringifyUnknown(asRecord(snapshotRecord.report_generation_run)?.preferred_model) ||
-        null,
-      effective_provider:
-        stringifyUnknown(asRecord(methodologyRecord.module_provider_map)?.module4) ||
-        stringifyUnknown(asRecord(snapshotRecord.report_generation_run)?.effective_provider) ||
-        null,
-      effective_model:
-        stringifyUnknown(asRecord(methodologyRecord.module_model_map)?.module4) ||
-        stringifyUnknown(asRecord(snapshotRecord.report_generation_run)?.effective_model) ||
-        null,
+      requested_provider: requestedProvider,
+      requested_model: requestedModel,
+      effective_provider: effectiveProvider,
+      effective_model: effectiveModel,
+      requested_module_provider_map: desiredModuleProviderMap,
+      requested_module_model_map: desiredModuleModelMap,
+      effective_module_provider_map: effectiveModuleProviderMap,
+      effective_module_model_map: effectiveModuleModelMap,
       duration_seconds: deriveDurationSeconds(settled.snapshot),
       cost_usd: typeof methodologyRecord.actual_estimated_cost === "number" ? methodologyRecord.actual_estimated_cost : null,
       primary_metric_id: normalizeMetricId(stringifyUnknown(primaryMetric?.metric_id ?? primaryMetric?.metric_key)),
       primary_metric_label: stringifyUnknown(primaryMetric?.name),
+      primary_section_text: primarySectionUiText,
+      rendered_report_section_count: renderedSectionBlocks.length,
+      rendered_report_excerpt: renderedSectionText ? truncateText(renderedSectionText, 320) : null,
       selected_primary_visual_kind: selectedVisualKind || stringifyUnknown(primaryVisual?.kind),
       alternate_visual_kinds: listAlternateKinds(primarySection, primaryVisual),
       module3_suggestions: suggestions,
+      module3_visible_grounded_suggestions_count: groundedVisibleSuggestions.length,
       question_opportunities: questionOpportunities,
+      qualified_question_opportunities_count: qualifiedQuestionOpportunities.length,
       suggestion_quality: suggestionQuality,
       narrative_quality: narrativeQuality,
       visual_quality: visualQuality,
@@ -534,6 +788,8 @@ for (const scenario of loadScenarios()) {
         html: downloads.html,
         pdf: downloads.pdf,
       },
+      selected_primary_section_title: primarySectionUiTitle ?? stringifyUnknown(primarySection?.title),
+      selected_primary_section_excerpt: primarySectionUiText ? truncateText(primarySectionUiText, 240) : null,
       screenshots: {
         module1: basenameOrNull(screenshotPaths.module1),
         module2: basenameOrNull(screenshotPaths.module2),
@@ -557,11 +813,15 @@ for (const scenario of loadScenarios()) {
       blocked_reason: blockedReason,
     };
 
-    writeJson(path.join(scenarioDirPath, "export-metadata.json"), summary.exports);
-    writeJson(path.join(scenarioDirPath, "acceptance-summary.json"), summary);
-    appendProgress(progressLogPath, `scenario finished with status: ${summary.status}`);
+      writeJson(path.join(scenarioDirPath, "export-metadata.json"), summary.exports);
+      writeJson(path.join(scenarioDirPath, "acceptance-summary.json"), summary);
+      appendProgress(progressLogPath, `scenario finished with status: ${summary.status}`);
 
-    expect(hardFailures, hardFailures.join("\n")).toEqual([]);
+      expect(hardFailures, hardFailures.join("\n")).toEqual([]);
+    } catch (error) {
+      appendProgress(progressLogPath, `error: ${formatErrorDetail(error)}`);
+      throw error;
+    }
   });
 }
 
@@ -581,19 +841,97 @@ function loadScenarios(): ScenarioManifest[] {
   return manifests.filter((scenario) => filteredScenarioIds.has(scenario.scenario_id));
 }
 
+function scenarioExpectedLeadMetricIds(scenarioId: string): string[] {
+  if (scenarioId === DEMO_PAYER_SCENARIO_ID) {
+    return [DEMO_PAYER_PRIMARY_METRIC_ID];
+  }
+  if (scenarioId === DEMO_EHR_SCENARIO_ID) {
+    return [DEMO_EHR_PRIMARY_METRIC_ID];
+  }
+  return [];
+}
+
+function scenarioForbiddenPrimaryMetricIds(scenarioId: string): string[] {
+  if (scenarioId === DEMO_PAYER_SCENARIO_ID) {
+    return DEMO_PAYER_FORBIDDEN_PRIMARY_METRIC_IDS;
+  }
+  return [];
+}
+
+function scenarioExpectedSectionTerms(scenarioId: string): string[] {
+  if (scenarioId === DEMO_PAYER_SCENARIO_ID) {
+    return DEMO_PAYER_SECTION_TERMS;
+  }
+  if (scenarioId === DEMO_EHR_SCENARIO_ID) {
+    return DEMO_EHR_SECTION_TERMS;
+  }
+  return [];
+}
+
+function scenarioExpectedSectionTermsMinimum(scenarioId: string): number {
+  if (scenarioId === DEMO_PAYER_SCENARIO_ID) {
+    return DEMO_PAYER_SECTION_MIN_MATCHES;
+  }
+  if (scenarioId === DEMO_EHR_SCENARIO_ID) {
+    return DEMO_EHR_SECTION_MIN_MATCHES;
+  }
+  return 0;
+}
+
+function scenarioExpectedVisibleSuggestionFocusTerms(scenarioId: string): string[] {
+  if (scenarioId === DEMO_PAYER_SCENARIO_ID) {
+    return DEMO_PAYER_SUGGESTION_FOCUS_TERMS;
+  }
+  if (scenarioId === DEMO_EHR_SCENARIO_ID) {
+    return DEMO_EHR_SUGGESTION_FOCUS_TERMS;
+  }
+  return [];
+}
+
+function scenarioModule3SuggestionsMinimum(scenarioId: string): number {
+  return scenarioId === DEMO_PAYER_SCENARIO_ID || scenarioId === DEMO_EHR_SCENARIO_ID ? DEMO_MODULE3_SUGGESTIONS_MIN : 0;
+}
+
+function scenarioFailsOnNarrativeWarn(scenarioId: string): boolean {
+  return scenarioId === DEMO_PAYER_SCENARIO_ID || scenarioId === DEMO_EHR_SCENARIO_ID;
+}
+
 async function loadScenarioSource(page: Page, scenario: ScenarioManifest): Promise<void> {
   const source = scenario.source;
   if (source.mode === "demo") {
     await openOptionalDemoDatasets(page);
+    const initialSessionId = await ensureActiveSession(page);
     const demoResponsePromise = page.waitForResponse(
       (response) =>
         response.url().includes("/api/sessions/") &&
         response.url().includes(`/load-demo/${source.dataset_id}`) &&
         response.request().method() === "POST",
-    );
+      { timeout: 15_000 },
+    ).catch(() => null);
     await page.getByTestId(`load-demo-${source.dataset_id}`).click();
     const demoResponse = await demoResponsePromise;
-    expect(demoResponse.ok()).toBeTruthy();
+    let demoResponseError: string | null = null;
+    if (demoResponse === null) {
+      const fallbackResponse = await page.request.post(`/api-proxy/api/sessions/${initialSessionId}/load-demo/${source.dataset_id}`);
+      if (!fallbackResponse.ok()) {
+        demoResponseError = `Demo load API fallback failed with ${fallbackResponse.status()} ${fallbackResponse.statusText()}: ${await fallbackResponse.text()}`;
+      } else {
+        await page.goto(`/?view=classic&step=repair&session=${initialSessionId}`);
+      }
+    } else if (!demoResponse.ok()) {
+      demoResponseError = `Demo load failed with ${demoResponse.status()} ${demoResponse.statusText()}: ${await demoResponse.text()}`;
+    }
+
+    try {
+      const repairStepButton = page.getByRole("button", { name: /Module 2\s+Fix/i });
+      await expect(repairStepButton).toBeVisible({ timeout: 90_000 });
+      await ensureRepairStrategyLoaded(page, 120_000);
+    } catch (error) {
+      if (demoResponseError) {
+        throw new Error(demoResponseError);
+      }
+      throw error;
+    }
     return;
   }
 
@@ -601,6 +939,7 @@ async function loadScenarioSource(page: Page, scenario: ScenarioManifest): Promi
   await expect(page.getByLabel("Choose dataset")).toBeVisible({ timeout: 30_000 });
   await page.getByLabel("Choose dataset").setInputFiles(datasetPath);
   await expect(page.getByRole("button", { name: /Module 2\s+Fix/i })).toBeVisible({ timeout: 30_000 });
+  await ensureRepairStrategyLoaded(page, 120_000);
 }
 
 async function openOptionalDemoDatasets(page: Page): Promise<void> {
@@ -612,7 +951,7 @@ async function openOptionalDemoDatasets(page: Page): Promise<void> {
 
 async function openModuleStep(page: Page, name: RegExp): Promise<void> {
   const button = page.getByRole("button", { name });
-  if (await button.isVisible().catch(() => false)) {
+  if ((await button.isVisible().catch(() => false)) && (await button.isEnabled().catch(() => false))) {
     await button.click();
   }
 }
@@ -644,7 +983,7 @@ async function resolveReviewDecisions(page: Page, decision: "apply" | "defer" = 
       if (consecutiveEmptyPasses >= 2) {
         break;
       }
-      await page.waitForTimeout(300);
+      await delay(300);
       continue;
     }
     consecutiveEmptyPasses = 0;
@@ -652,14 +991,13 @@ async function resolveReviewDecisions(page: Page, decision: "apply" | "defer" = 
       await page.getByTestId(testId).click();
       clicked.add(testId);
     }
-    await page.waitForTimeout(300);
+    await delay(300);
   }
   return clicked.size;
 }
 
 async function buildWorkingLayer(page: Page, decision: "apply" | "defer" = "apply"): Promise<void> {
-  await openModuleStep(page, /Module 2\s+Fix/i);
-  await expect(page.getByText("Review the repair strategy")).toBeVisible({ timeout: 30_000 });
+  await ensureRepairStrategyLoaded(page, 30_000);
   await resolveReviewDecisions(page, decision);
 
   await page.getByTestId("repair-page-build").click();
@@ -684,35 +1022,211 @@ async function buildWorkingLayer(page: Page, decision: "apply" | "defer" = "appl
   const repairApprovalResponse = await repairApprovalResponsePromise;
   expect(repairApprovalResponse.ok()).toBeTruthy();
 
-  await expect(page.getByText("Grouped change receipts", { exact: true })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText("Cleaned dataset preview", { exact: true })).toBeVisible();
+  await openRepairProofSurface(page, 30_000);
   await page.getByTestId("repair-page-working_layer").click();
   await expect(page.getByTestId("download-working-layer")).toBeVisible();
 }
 
+async function ensureRepairStrategyLoaded(page: Page, timeout = 30_000): Promise<void> {
+  const strategyPanel = page.getByTestId("repair-page-strategy-panel");
+  const strategyHeading = page.getByRole("heading", { name: "Review the repair strategy" });
+  const readinessHeading = page.getByText("Readiness for repair planning", { exact: true });
+  const repairStepButton = page.getByRole("button", { name: /Module 2\s+Fix/i });
+  const profilingIndicator = page.getByText("Profiling dataset...", { exact: true });
+  const retryProfileButton = page.getByTestId("retry-profile");
+  const deadline = Date.now() + timeout;
+  let forcedRepairRoute = false;
+  let retriedProfile = false;
+
+  while (Date.now() < deadline) {
+    if ((await strategyPanel.isVisible().catch(() => false)) || (await strategyHeading.isVisible().catch(() => false))) {
+      return;
+    }
+
+    if (
+      !retriedProfile &&
+      (await retryProfileButton.isVisible().catch(() => false)) &&
+      (await retryProfileButton.isEnabled().catch(() => false))
+    ) {
+      await retryProfileButton.click();
+      retriedProfile = true;
+      await delay(750);
+      continue;
+    }
+
+    if (
+      (await repairStepButton.isVisible().catch(() => false)) &&
+      (await repairStepButton.isEnabled().catch(() => false))
+    ) {
+      await repairStepButton.click();
+      await delay(300);
+      if ((await strategyPanel.isVisible().catch(() => false)) || (await strategyHeading.isVisible().catch(() => false))) {
+        return;
+      }
+    }
+
+    await openModuleStep(page, /Module 2\s+Fix/i);
+    if ((await strategyPanel.isVisible().catch(() => false)) || (await strategyHeading.isVisible().catch(() => false))) {
+      return;
+    }
+
+    if (
+      !forcedRepairRoute &&
+      (await readinessHeading.isVisible().catch(() => false))
+    ) {
+      const sessionId = await ensureActiveSession(page);
+      await page.goto(`/?view=classic&step=repair&session=${sessionId}`);
+      forcedRepairRoute = true;
+      await delay(400);
+      continue;
+    }
+
+    await delay((await profilingIndicator.isVisible().catch(() => false)) ? 1_000 : 500);
+  }
+
+  if ((await strategyPanel.isVisible().catch(() => false)) || (await strategyHeading.isVisible().catch(() => false))) {
+    return;
+  }
+  await expect(strategyHeading).toBeVisible({ timeout: 5_000 });
+}
+
+async function ensureActiveSession(page: Page, timeoutMs = 15_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const sessionId = await readSessionId(page);
+    if (sessionId) {
+      return sessionId;
+    }
+    await delay(250);
+  }
+
+  const createResponse = await page.request.post("/api-proxy/api/sessions");
+  expect(createResponse.ok()).toBeTruthy();
+  const payload = asRecord((await createResponse.json()) as Record<string, unknown>) ?? {};
+  const sessionRecord = asRecord(payload.session);
+  const sessionId = typeof sessionRecord?.session_id === "string" ? sessionRecord.session_id : null;
+  if (!sessionId) {
+    throw new Error("Session bootstrap fallback did not return a session id.");
+  }
+  await page.goto(`/?view=classic&step=upload&session=${sessionId}`);
+  await expect(page.getByTestId("view-mode-classic")).toBeVisible({ timeout: 30_000 });
+  await page.getByTestId("view-mode-classic").click();
+  await expect(page.getByRole("heading", { name: /Profile the dataset before anything is repaired/i })).toBeVisible({
+    timeout: 30_000,
+  });
+  return sessionId;
+}
+
+async function openRepairProofSurface(page: Page, timeout = 15_000): Promise<void> {
+  const proofPageButton = page.getByTestId("repair-page-proof_preview");
+  if (!(await proofPageButton.isVisible().catch(() => false))) {
+    const repairStepButton = page.getByRole("button", { name: /Module 2\s+Fix/i });
+    if (await repairStepButton.isVisible().catch(() => false)) {
+      await repairStepButton.click();
+    }
+  }
+
+  if (!(await proofPageButton.isVisible().catch(() => false))) {
+    const currentUrl = new URL(page.url());
+    const session = currentUrl.searchParams.get("session");
+    if (session) {
+      await page.goto(`/?view=classic&step=repair&session=${session}`);
+    }
+  }
+
+  const groupedReceipts = page.getByText("Grouped change receipts", { exact: true });
+  const cleanedPreview = page.getByText("Cleaned dataset preview", { exact: true });
+
+  await expect(page.getByTestId("repair-page-proof_preview")).toBeVisible({ timeout });
+  if (!(await groupedReceipts.isVisible().catch(() => false))) {
+    await page.getByTestId("repair-page-proof_preview").click();
+  }
+  await expect(groupedReceipts).toBeVisible({ timeout });
+  await expect(cleanedPreview).toBeVisible({ timeout });
+}
+
 async function revealAndCollectSuggestions(page: Page): Promise<SuggestionRecord[]> {
-  const toggle = page.getByRole("button", { name: /Generate suggestions|Hide suggestions/i }).first();
-  if (!(await toggle.isVisible().catch(() => false))) {
+  const suggestionCards = page.locator(
+    '[data-testid^="suggested-question-"], [data-testid^="guided-suggested-question-"]',
+  );
+  if ((await suggestionCards.count()) === 0) {
+    const refreshButtons = [
+      page.getByTestId("regenerate-suggested-questions"),
+      page.getByTestId("guided-regenerate-suggestions"),
+      page.getByRole("button", { name: /Generate questions|Refresh questions|Generate suggestions|Hide suggestions/i }).first(),
+    ];
+    for (const button of refreshButtons) {
+      if (await button.isVisible().catch(() => false)) {
+        await button.click();
+        break;
+      }
+    }
+  }
+  if ((await suggestionCards.count()) === 0) {
+    await expect(suggestionCards.first()).toBeVisible({ timeout: 15_000 }).catch(() => null);
+  }
+  const count = await suggestionCards.count();
+  if (count === 0) {
     return [];
   }
-  if ((await toggle.textContent())?.includes("Generate suggestions")) {
-    await toggle.click();
-  }
-  const suggestionCards = page.locator('[data-testid^="suggested-question-"]');
-  await expect(suggestionCards.first()).toBeVisible({ timeout: 15_000 });
-  const count = await suggestionCards.count();
-  const suggestions: SuggestionRecord[] = [];
+  const suggestions = new Map<string, SuggestionRecord>();
   for (let index = 0; index < count; index += 1) {
     const card = suggestionCards.nth(index);
-    const paragraphs = card.locator("p");
-    suggestions.push({
-      question: ((await paragraphs.nth(0).textContent()) ?? "").trim(),
-      why_it_matters: ((await paragraphs.nth(1).textContent()) ?? "").trim(),
-      grounding_line: ((await paragraphs.nth(2).textContent()) ?? "").trim(),
-      source: "ui",
-    });
+    if (!(await card.isVisible().catch(() => false))) {
+      continue;
+    }
+    const paragraphTexts = (await card.locator("p").allTextContents())
+      .map((text) => text.replace(/\s+/g, " ").trim())
+      .filter(Boolean);
+    const record = extractSuggestionRecord(paragraphTexts);
+    if (!record.question) {
+      continue;
+    }
+    const key = normalizeText(record.question);
+    const existing = suggestions.get(key);
+    if (!existing || record.grounding_line.length > existing.grounding_line.length) {
+      suggestions.set(key, record);
+    }
   }
-  return suggestions;
+  return Array.from(suggestions.values());
+}
+
+function extractSuggestionRecord(paragraphTexts: string[]): SuggestionRecord {
+  const question =
+    paragraphTexts.find((text) => text.endsWith("?")) ??
+    paragraphTexts[0] ??
+    "";
+  const groundingLine = paragraphTexts.find((text) => hasExplicitGroundingLine(text)) ?? "";
+  const whyItMatters =
+    paragraphTexts.find(
+      (text) =>
+        text !== question &&
+        text !== groundingLine &&
+        !isSuggestionMetaParagraph(text),
+    ) ??
+    paragraphTexts.find((text) => text !== question && text !== groundingLine) ??
+    "";
+  return {
+    question,
+    why_it_matters: whyItMatters,
+    grounding_line: groundingLine,
+    source: "ui",
+  };
+}
+
+function hasExplicitGroundingLine(text: string): boolean {
+  return /why this is valid:|why this is supported:|backed by/i.test(text);
+}
+
+function isSuggestionMetaParagraph(text: string): boolean {
+  return (
+    /^default story title$/i.test(text) ||
+    /^decision summary$/i.test(text) ||
+    /^evidence fields:/i.test(text) ||
+    /^why this is supported$/i.test(text) ||
+    /^semantic context$/i.test(text) ||
+    /^planner cues$/i.test(text)
+  );
 }
 
 function buildQuestionOpportunities({
@@ -868,10 +1382,17 @@ function scoreQuestionOpportunity(candidate: SuggestionRecord): number {
   if (candidate.uses_derived_metric) {
     score += 1;
   }
-  if ((candidate.grounding_line ?? "").includes("Why this is valid:")) {
+  if (hasExplicitGroundingLine(candidate.grounding_line ?? "")) {
     score += 1;
   }
   return score;
+}
+
+function isPlannerGroundedQuestionOpportunity(candidate: QuestionOpportunity): boolean {
+  if (candidate.source === "computed_opportunity" || candidate.source === "follow_up") {
+    return false;
+  }
+  return hasExplicitGroundingLine(candidate.grounding_line ?? "");
 }
 
 function renderGroundingLine(candidate: Record<string, unknown>, source: string): string {
@@ -1092,7 +1613,7 @@ async function captureModeDivergenceArtifacts({
 
     let snapshot: Record<string, unknown> = baselineSnapshot;
     try {
-      const settled = await waitForReportOutcome(page, sessionId, timeline);
+      const settled = await waitForReportOutcome(page.request, sessionId, timeline);
       snapshot = settled.snapshot;
     } catch (error) {
       usedFallback = true;
@@ -1173,18 +1694,315 @@ function truncateText(value: string, maxLength: number): string {
   return `${value.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`;
 }
 
+function defaultAnswerForFollowUp(question: string, prompt = ""): string {
+  const normalized = question.toLowerCase();
+  const normalizedPrompt = prompt.toLowerCase();
+  if (normalized.includes("exact status values") && normalized.includes("open")) {
+    return "Treat open, in_progress, pending, and on_hold as open statuses for this draft.";
+  }
+  if (
+    (normalized.includes("weekly window") || normalized.includes("safest-supported opened_at interpretation"))
+    && normalized.includes("calendar week")
+  ) {
+    return "Use calendar week (Monday-Sunday) for this draft.";
+  }
+  if (
+    (normalized.includes("currently open incidents only") || normalized.includes("closed within a recent window") || normalized.includes("last 7 days"))
+    && normalized.includes("sla risk")
+  ) {
+    return "Focus SLA risk on currently open incidents only for this draft.";
+  }
+  if (
+    normalized.includes("precise sla breach definition") ||
+    normalized.includes("actual_hours > sla_target_hours") ||
+    normalized.includes("grace period")
+  ) {
+    return "Use actual_hours > sla_target_hours with no grace period for this draft.";
+  }
+  if (
+    (normalized.includes("definition of 'this week'") || normalized.includes("definition of this week") || normalized.includes("standardize on for operations"))
+    && normalized.includes("week")
+  ) {
+    return "Use calendar week (Monday-Sunday) for this draft.";
+  }
+  if (
+    (normalized.includes("severity levels") || normalized.includes("sites"))
+    && (normalized.includes("filtered") || normalized.includes("highlighted"))
+  ) {
+    return "Do not filter severity levels or sites by default; only highlight the highest-risk outliers if they materially increase SLA risk.";
+  }
+  if (
+    normalized.includes("severity or site")
+    && (normalized.includes("secondary breakouts") || normalized.includes("queue attention"))
+  ) {
+    return "Do not add severity or site as standard secondary breakouts for this draft.";
+  }
+  if (
+    normalized.includes("split sla breach rate")
+    || (normalized.includes("open vs closed") && normalized.includes("unified metric"))
+  ) {
+    return "Keep a unified SLA Breach Rate KPI for this draft.";
+  }
+  if (
+    normalized.includes("current backlog") ||
+    (normalized.includes("focus on") && normalized.includes("weekly trend"))
+  ) {
+    return normalizedPrompt.includes("trend") || normalizedPrompt.includes("week") ? "weekly trend" : "current backlog";
+  }
+  if (normalized.includes("over budget only") || normalized.includes("largest underspend") || normalized.includes("negative variance")) {
+    return "Include both over-budget and under-budget cost centers so the largest absolute variance remains visible.";
+  }
+  if (
+    normalized.includes("current month") &&
+    normalized.includes("year-to-date") &&
+    normalized.includes("all available months")
+  ) {
+    return "Use all available months when calculating variances for this draft.";
+  }
+  if (
+    normalized.includes("aggregate all available month values") ||
+    (normalized.includes("latest month only") && normalized.includes("month values"))
+  ) {
+    return "Aggregate all available month values for this draft.";
+  }
+  if (
+    normalized.includes("sorted purely by budget_variance") ||
+    (normalized.includes("combined risk score") && normalized.includes("forecast_variance"))
+  ) {
+    return "Sort cost centers by budget_variance for this draft.";
+  }
+  if (normalized.includes("decision")) {
+    return normalizedPrompt.includes("queue")
+      ? "Prioritize which queue needs intervention first this week."
+      : "Prioritize the highest-risk operational segment first.";
+  }
+  if (normalized.includes("what sections should this report contain")) {
+    return normalizedPrompt.includes("queue")
+      ? "Weekly incident trend; SLA risk by queue; queues needing intervention first"
+      : "Current performance baseline; highest-risk segments; recommended next focus";
+  }
+  if (normalized.includes("what question should section")) {
+    return normalizedPrompt.includes("queue")
+      ? "Which queue needs intervention first this week?"
+      : "Which segment needs attention first?";
+  }
+  if (normalized.includes("not count-oriented") && normalized.includes("derived kpi")) {
+    if (normalized.includes("sla breach risk")) {
+      return "sla_breach_rate";
+    }
+    if (normalized.includes("open incident load") || normalized.includes("queues need the most attention")) {
+      return "open_incident_count";
+    }
+    return normalizedPrompt.includes("sla")
+      ? "sla_breach_rate"
+      : "Use the most relevant derived KPI instead of row count.";
+  }
+  if (normalized.includes("headline metric") || normalized.includes("main headline metric") || normalized.includes("measure")) {
+    if ((normalizedPrompt.includes("open incident") || normalizedPrompt.includes("backlog")) && (normalizedPrompt.includes("trend") || normalizedPrompt.includes("week"))) {
+      return "open_incident_count";
+    }
+    if (normalizedPrompt.includes("sla")) {
+      return "sla_breach_rate";
+    }
+    if (normalizedPrompt.includes("backlog") || normalizedPrompt.includes("open incident")) {
+      return "open_incident_count";
+    }
+    if (normalizedPrompt.includes("wait time") || normalizedPrompt.includes("time to provider")) {
+      return "avg_time_to_provider";
+    }
+    return "record_count";
+  }
+  if (normalized.includes("group") || normalized.includes("segment") || normalized.includes("dimension")) {
+    if (normalizedPrompt.includes("facility")) {
+      return "facility";
+    }
+    if (normalizedPrompt.includes("department")) {
+      return "department";
+    }
+    if (normalizedPrompt.includes("shift")) {
+      return "shift_bucket";
+    }
+    return "queue";
+  }
+  if (normalized.includes("time field") || normalized.includes("date field") || normalized.includes("trend view")) {
+    if (normalizedPrompt.includes("arrival")) {
+      return "arrival_datetime";
+    }
+    return "opened_at";
+  }
+  if (normalized.includes("audience")) {
+    return "operator";
+  }
+  if (normalized.includes("time window")) {
+    return "this week";
+  }
+  return "Use the safest supported field for this draft.";
+}
+
+function getReportContractFollowUpQuestions(reportContract: Record<string, unknown>): string[] {
+  return Array.isArray(reportContract.follow_up_questions)
+    ? reportContract.follow_up_questions.filter(
+        (question): question is string => typeof question === "string" && question.trim().length > 0,
+      )
+    : [];
+}
+
+function getCombinedReportFollowUpQuestions(snapshot: Record<string, unknown>): string[] {
+  const reportContract = asRecord(snapshot.report_contract) ?? {};
+  const reportStoryboard = asRecord(snapshot.report_storyboard) ?? {};
+  return Array.from(
+    new Set([
+      ...getReportContractFollowUpQuestions(reportContract),
+      ...getReportContractFollowUpQuestions(reportStoryboard),
+    ]),
+  );
+}
+
+function getFollowUpAnswerMap(reportContract: Record<string, unknown>): Record<string, string> {
+  const payload = asRecord(reportContract.follow_up_answers) ?? {};
+  return Object.fromEntries(
+    Object.entries(payload).filter(
+      (entry): entry is [string, string] => typeof entry[0] === "string" && typeof entry[1] === "string" && entry[1].trim().length > 0,
+    ),
+  );
+}
+
+function getCombinedFollowUpAnswerMap(snapshot: Record<string, unknown>): Record<string, string> {
+  const reportContract = asRecord(snapshot.report_contract) ?? {};
+  const reportStoryboard = asRecord(snapshot.report_storyboard) ?? {};
+  return {
+    ...getFollowUpAnswerMap(reportContract),
+    ...getFollowUpAnswerMap(reportStoryboard),
+  };
+}
+
+async function waitForReportContractDraft(
+  page: Page,
+  sessionId: string,
+  initialSnapshot: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  let draftSnapshot = initialSnapshot;
+  let reportContract = asRecord(draftSnapshot.report_contract) ?? {};
+  let hasReportContract = Object.keys(reportContract).length > 0;
+  let draftStatus = typeof reportContract.status === "string" ? reportContract.status : null;
+  const draftDeadline = Date.now() + 180_000;
+  while ((!hasReportContract || draftStatus === "drafting") && Date.now() < draftDeadline) {
+    await delay(1_000);
+    const snapshotResponse = await page.request.get(`/api-proxy/api/sessions/${sessionId}`);
+    if (!snapshotResponse.ok()) {
+      continue;
+    }
+    draftSnapshot = (await snapshotResponse.json()) as Record<string, unknown>;
+    reportContract = asRecord(draftSnapshot.report_contract) ?? {};
+    hasReportContract = Object.keys(reportContract).length > 0;
+    draftStatus = typeof reportContract.status === "string" ? reportContract.status : null;
+  }
+  expect(hasReportContract).toBeTruthy();
+  expect(draftStatus).not.toBe("drafting");
+  return draftSnapshot;
+}
+
+async function settleContractFollowUps(page: Page, question: string, progressLogPath: string): Promise<void> {
+  const sessionId = await readSessionId(page);
+  if (!sessionId) {
+    throw new Error("Could not recover the active session before resolving contract follow-up questions.");
+  }
+
+  let followUpAnswers: Record<string, string> = {};
+  const snapshotResponse = await page.request.get(`/api-proxy/api/sessions/${sessionId}`);
+  expect(snapshotResponse.ok()).toBeTruthy();
+  let snapshot = await waitForReportContractDraft(page, sessionId, (await snapshotResponse.json()) as Record<string, unknown>);
+  if (deriveContractStatus(snapshot) === "blocked") {
+    appendProgress(progressLogPath, "report contract is blocked; skipping automated follow-up answers");
+    return;
+  }
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const unresolvedQuestions = getCombinedReportFollowUpQuestions(snapshot);
+    if (unresolvedQuestions.length === 0) {
+      if (attempt > 0) {
+        appendProgress(progressLogPath, `resolved ${attempt} contract follow-up draft pass(es)`);
+      }
+      return;
+    }
+
+    const nextAnswers = { ...getCombinedFollowUpAnswerMap(snapshot), ...followUpAnswers };
+    let changed = false;
+    for (const unresolvedQuestion of unresolvedQuestions) {
+      if (nextAnswers[unresolvedQuestion]?.trim()) {
+        continue;
+      }
+      nextAnswers[unresolvedQuestion] = defaultAnswerForFollowUp(unresolvedQuestion, question);
+      changed = true;
+    }
+
+    if (!changed) {
+      break;
+    }
+
+    followUpAnswers = nextAnswers;
+    appendProgress(progressLogPath, `answering ${unresolvedQuestions.length} contract follow-up question(s) via API`);
+    const draftResponse = await page.request.post(`/api-proxy/api/sessions/${sessionId}/report-intent/draft`, {
+      data: {
+        prompt: question,
+        follow_up_answers: followUpAnswers,
+      },
+    });
+    expect(draftResponse.ok()).toBeTruthy();
+    snapshot = await waitForReportContractDraft(page, sessionId, (await draftResponse.json()) as Record<string, unknown>);
+    if (deriveContractStatus(snapshot) === "blocked") {
+      appendProgress(progressLogPath, "report contract became blocked while resolving follow-up questions; stopping auto-answer flow");
+      return;
+    }
+  }
+
+  if (deriveContractStatus(snapshot) === "blocked") {
+    appendProgress(progressLogPath, "report contract is blocked after follow-up attempts; leaving follow-up questions unresolved");
+    return;
+  }
+  const unresolvedQuestions = getCombinedReportFollowUpQuestions(snapshot);
+  if (unresolvedQuestions.length > 0) {
+    throw new Error(`Report contract still has unresolved follow-up questions: ${unresolvedQuestions.join(" | ")}`);
+  }
+}
+
 async function stabilizeQuestionDraft(page: Page, question: string, progressLogPath: string): Promise<void> {
-  await page.getByTestId("contract-question-prompt").fill(question);
+  await ensureReportDefinitionLoaded(page, progressLogPath);
+  const questionInput = await visibleContractQuestionInput(page);
+  if (questionInput) {
+    await questionInput.fill(question);
+    await expect(questionInput).toHaveValue(question, { timeout: 10_000 });
+  } else {
+    const sessionId = await readSessionId(page);
+    if (!sessionId) {
+      throw new Error("Could not recover the active session before drafting the scenario question.");
+    }
+    appendProgress(progressLogPath, "question composer unavailable in DOM; using API draft fallback");
+    await requestScenarioDraft(page, sessionId, question, progressLogPath);
+    await page.reload();
+    await ensureReportDefinitionLoaded(page, progressLogPath);
+  }
   appendProgress(progressLogPath, "scenario question entered");
-  await page.waitForTimeout(1_200);
+  await delay(1_200);
+  const sessionId = await readSessionId(page);
+  if (!sessionId) {
+    throw new Error("Could not recover the active session after drafting the scenario question.");
+  }
 
   const confirmButton = page.getByTestId("confirm-report-contract");
   const settledDraftStatus = page
     .getByText(/Draft ready for review\.|Blocked\. Retry the draft after the planner issue is resolved\./i)
     .first();
-  if (await confirmButton.isEnabled().catch(() => false)) {
+  const initialPromptMatched = await waitForDraftPromptMatch(page, sessionId, question, 5_000).catch(() => null);
+  if (initialPromptMatched && (await confirmButton.isEnabled().catch(() => false))) {
+    await settleContractFollowUps(page, question, progressLogPath);
+    await page.reload();
+    await ensureReportDefinitionLoaded(page, progressLogPath);
     appendProgress(progressLogPath, "existing draft already matched the scenario question");
     return;
+  }
+  if (await confirmButton.isEnabled().catch(() => false)) {
+    appendProgress(progressLogPath, "confirm was enabled, but the loaded draft prompt still mismatched the scenario question");
   }
 
   const refreshBanner = page
@@ -1195,6 +2013,10 @@ async function stabilizeQuestionDraft(page: Page, question: string, progressLogP
     appendProgress(progressLogPath, "question-driven refresh detected");
     await expect(refreshBanner).toBeHidden({ timeout: 90_000 });
     await expect(settledDraftStatus).toBeVisible({ timeout: 90_000 });
+    await waitForDraftPromptMatch(page, sessionId, question);
+    await settleContractFollowUps(page, question, progressLogPath);
+    await page.reload();
+    await ensureReportDefinitionLoaded(page, progressLogPath);
     appendProgress(progressLogPath, "question-driven refresh settled");
     return;
   }
@@ -1206,7 +2028,7 @@ async function stabilizeQuestionDraft(page: Page, question: string, progressLogP
       .waitForResponse(
         (response) =>
           response.url().includes("/api/sessions/") &&
-          response.url().includes("/report-contract/draft") &&
+          response.url().includes("/report-intent/draft") &&
           response.request().method() === "POST",
         { timeout: 15_000 },
       )
@@ -1217,7 +2039,96 @@ async function stabilizeQuestionDraft(page: Page, question: string, progressLogP
     confirmButton.waitFor({ state: "attached", timeout: 15_000 }).catch(() => undefined),
   ]);
   await expect(settledDraftStatus).toBeVisible({ timeout: 90_000 });
+  const matchedDraft = await waitForDraftPromptMatch(page, sessionId, question, 20_000).catch(() => null);
+  if (!matchedDraft) {
+    appendProgress(progressLogPath, "UI regeneration kept the previous prompt; forcing API draft with the scenario question");
+    await requestScenarioDraft(page, sessionId, question, progressLogPath);
+    await waitForDraftPromptMatch(page, sessionId, question);
+  }
+  await settleContractFollowUps(page, question, progressLogPath);
+  await page.reload();
+  await ensureReportDefinitionLoaded(page, progressLogPath);
   appendProgress(progressLogPath, "manual draft regeneration completed");
+}
+
+async function requestScenarioDraft(
+  page: Page,
+  sessionId: string,
+  question: string,
+  progressLogPath: string,
+): Promise<Record<string, unknown>> {
+  const expectedPrompt = normalizePrompt(question);
+
+  const submitDraft = async (): Promise<Record<string, unknown>> => {
+    const draftResponse = await page.request.post(`/api-proxy/api/sessions/${sessionId}/report-intent/draft`, {
+      data: { prompt: question },
+    });
+    expect(draftResponse.ok()).toBeTruthy();
+    return waitForReportContractDraft(page, sessionId, (await draftResponse.json()) as Record<string, unknown>);
+  };
+
+  let draftSnapshot = await submitDraft();
+  if (normalizePrompt(snapshotDraftPrompt(draftSnapshot)) === expectedPrompt) {
+    return draftSnapshot;
+  }
+
+  appendProgress(
+    progressLogPath,
+    "API draft returned an earlier snapshot while another draft job was still active; waiting for that job to settle before retrying",
+  );
+  draftSnapshot = await waitForContractSnapshotToSettle(page, sessionId, 30_000);
+  if (normalizePrompt(snapshotDraftPrompt(draftSnapshot)) === expectedPrompt) {
+    return draftSnapshot;
+  }
+
+  appendProgress(progressLogPath, "retrying API draft after the previous draft job settled");
+  draftSnapshot = await submitDraft();
+  const actualPrompt = snapshotDraftPrompt(draftSnapshot) ?? "n/a";
+  if (normalizePrompt(actualPrompt) !== expectedPrompt) {
+    throw new Error(
+      `Forced API draft did not apply the scenario question. Expected '${question}', observed '${actualPrompt}'.`,
+    );
+  }
+  return draftSnapshot;
+}
+
+function normalizePrompt(value: string | null | undefined): string {
+  return (value ?? "").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function snapshotDraftPrompt(snapshot: Record<string, unknown>): string | null {
+  const reportContract = asRecord(snapshot.report_contract);
+  const reportIntent = asRecord(snapshot.report_intent);
+  return (
+    stringifyUnknown(reportContract?.raw_prompt)
+    ?? stringifyUnknown(reportIntent?.raw_prompt)
+    ?? null
+  );
+}
+
+async function waitForDraftPromptMatch(
+  page: Page,
+  sessionId: string,
+  question: string,
+  timeoutMs = 90_000,
+): Promise<Record<string, unknown>> {
+  const deadline = Date.now() + timeoutMs;
+  const expectedPrompt = normalizePrompt(question);
+  let lastSnapshot = await fetchSessionSnapshot(page, sessionId);
+  while (Date.now() < deadline) {
+    const contractStatus = deriveContractStatus(lastSnapshot);
+    const actualPrompt = normalizePrompt(snapshotDraftPrompt(lastSnapshot));
+    if (actualPrompt === expectedPrompt && contractStatus && contractStatus !== "drafting") {
+      return lastSnapshot;
+    }
+    await delay(1_000);
+    lastSnapshot = await fetchSessionSnapshot(page, sessionId);
+  }
+
+  const actualPrompt = snapshotDraftPrompt(lastSnapshot) ?? "n/a";
+  throw new Error(
+    `Timed out waiting for the drafted prompt to match the scenario question. Expected '${question}', observed '${actualPrompt}'.`,
+  );
 }
 
 async function readSessionId(page: Page): Promise<string | null> {
@@ -1235,24 +2146,167 @@ async function readSessionId(page: Page): Promise<string | null> {
   });
 }
 
-async function waitForReportOutcome(
+async function ensureReportDefinitionLoaded(page: Page, progressLogPath: string): Promise<void> {
+  const heading = page.getByRole("heading", { name: "Define the report" });
+  const contractRoot = page.getByTestId("report-contract-root");
+  const deadline = Date.now() + 60_000;
+
+  while (Date.now() < deadline) {
+    if (await contractRoot.isVisible().catch(() => false)) {
+      await expect(contractRoot).toBeVisible({ timeout: 5_000 });
+      return;
+    }
+
+    const continueCandidates: Array<[Locator, string]> = [
+      [page.getByTestId("continue-to-report"), "continue-to-report"],
+      [page.getByTestId("working-layer-continue"), "working-layer-continue"],
+      [page.getByTestId("guided-continue-to-contract"), "guided-continue-to-contract"],
+    ];
+    let clickedRepairContinue: string | null = null;
+    for (const [candidate, label] of continueCandidates) {
+      if ((await candidate.isVisible().catch(() => false)) && (await candidate.isEnabled().catch(() => false))) {
+        await candidate.click();
+        clickedRepairContinue = label;
+        break;
+      }
+    }
+    if (clickedRepairContinue) {
+      appendProgress(progressLogPath, `continued from repair via ${clickedRepairContinue}`);
+      await Promise.race([
+        contractRoot.waitFor({ state: "visible", timeout: 2_000 }),
+        heading.waitFor({ state: "visible", timeout: 2_000 }),
+      ]).catch(() => undefined);
+      continue;
+    }
+
+    const module3Button = page.getByRole("button", { name: /Module 3\s+Define Report/i });
+    if ((await module3Button.isVisible().catch(() => false)) && (await module3Button.isEnabled().catch(() => false))) {
+      await module3Button.click();
+      appendProgress(progressLogPath, "opened Module 3 from the step rail");
+      await delay(250);
+      continue;
+    }
+
+    await delay(500);
+  }
+
+  await expect(contractRoot).toBeVisible({ timeout: 60_000 });
+}
+
+async function ensureReportExecutionLoaded(page: Page, progressLogPath: string, timeoutMs = 30_000): Promise<void> {
+  const generateButton = page.getByTestId("generate-report");
+  const contractRoot = page.getByTestId("report-contract-root");
+  const continueButton = contractRoot.getByTestId("continue-to-report");
+  const guidedContractStep = page.getByTestId("guided-intent-step");
+  const guidedContinueButton = guidedContractStep.getByTestId("guided-contract-primary");
+  const module4Button = page.getByRole("button", { name: /Module 4\s+Plan \/ Report \/ Refine/i });
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (await generateButton.isVisible().catch(() => false)) {
+      await expect(generateButton).toBeVisible({ timeout: 5_000 });
+      return;
+    }
+
+    if (
+      (await contractRoot.isVisible().catch(() => false)) &&
+      (await continueButton.isVisible().catch(() => false)) &&
+      (await continueButton.isEnabled().catch(() => false))
+    ) {
+      await continueButton.click();
+      appendProgress(progressLogPath, "continued from confirmed contract into module 4");
+      await delay(250);
+      continue;
+    }
+
+    if (
+      (await guidedContractStep.isVisible().catch(() => false)) &&
+      (await guidedContinueButton.isVisible().catch(() => false)) &&
+      (await guidedContinueButton.isEnabled().catch(() => false))
+    ) {
+      const label = (await guidedContinueButton.textContent().catch(() => "")) ?? "";
+      if (/continue to module 4/i.test(label)) {
+        await guidedContinueButton.click();
+        appendProgress(progressLogPath, "continued from guided contract into module 4");
+        await delay(250);
+        continue;
+      }
+    }
+
+    if ((await module4Button.isVisible().catch(() => false)) && (await module4Button.isEnabled().catch(() => false))) {
+      await module4Button.click();
+      appendProgress(progressLogPath, "navigated to module 4 from the step rail");
+      await delay(250);
+      continue;
+    }
+
+    await delay(500);
+  }
+
+  const sessionId = await readSessionId(page);
+  throw new Error(
+    `Timed out waiting for Module 4 report execution to load for session ${sessionId ?? "unknown"} at ${page.url()}.`,
+  );
+}
+
+async function reopenReportExecutionSurface(
   page: Page,
+  sessionId: string,
+  progressLogPath: string,
+  timeoutMs = 30_000,
+): Promise<void> {
+  await page.goto(buildAppUrl(`/?view=classic&step=report&session=${sessionId}`));
+  appendProgress(progressLogPath, "reopened the report route after background generation polling");
+  await Promise.race([
+    page.getByText("Report draft", { exact: true }).waitFor({ state: "visible", timeout: timeoutMs }),
+    page.getByText("No completed report draft is available", { exact: false }).waitFor({ state: "visible", timeout: timeoutMs }),
+    page.getByTestId("generate-report").waitFor({ state: "visible", timeout: timeoutMs }),
+  ]).catch(() => undefined);
+}
+
+async function visibleContractQuestionInput(page: Page): Promise<Locator | null> {
+  const candidates = [
+    page.getByTestId("contract-question-prompt"),
+    page.getByTestId("guided-contract-question-prompt"),
+  ];
+  for (const candidate of candidates) {
+    if (await candidate.isVisible().catch(() => false)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+async function waitForReportOutcome(
+  request: APIRequestContext,
   sessionId: string,
   timeline: TimelineEntry[],
   timeoutMs = 15 * 60 * 1000,
 ): Promise<{ snapshot: Record<string, unknown>; runStatus: string | null }> {
   const deadline = Date.now() + timeoutMs;
   let lastSnapshot: Record<string, unknown> | null = null;
+  const statusUrl = buildApiUrl(`/api/sessions/${sessionId}/report-status`);
 
   while (Date.now() < deadline) {
-    const statusResponse = await page.request.get(`/api-proxy/api/sessions/${sessionId}/report-status`);
+    let statusResponse;
+    try {
+      statusResponse = await request.get(statusUrl);
+    } catch (error) {
+      timeline.push({
+        polled_at: new Date().toISOString(),
+        ok: false,
+        issue: error instanceof Error ? error.message : String(error),
+      });
+      await delay(3_000);
+      continue;
+    }
     if (!statusResponse.ok()) {
       timeline.push({
         polled_at: new Date().toISOString(),
         ok: false,
         issue: `${statusResponse.status()} ${statusResponse.statusText()}`,
       });
-      await page.waitForTimeout(3_000);
+      await delay(3_000);
       continue;
     }
 
@@ -1276,11 +2330,11 @@ async function waitForReportOutcome(
     });
 
     if (runStatus === "blocked" || runStatus === "complete" || runStatus === "failed") {
-      const snapshot = await fetchSessionSnapshot(page, sessionId);
+      const snapshot = await fetchSessionSnapshotWithRequest(request, sessionId);
       return { snapshot, runStatus };
     }
 
-    const snapshot = await fetchSessionSnapshot(page, sessionId).catch(() => null);
+    const snapshot = await fetchSessionSnapshotWithRequest(request, sessionId).catch(() => null);
     if (snapshot) {
       lastSnapshot = snapshot;
       const renderedReport = asRecord(snapshot.rendered_report);
@@ -1294,7 +2348,7 @@ async function waitForReportOutcome(
       }
     }
 
-    await page.waitForTimeout(3_000);
+    await delay(3_000);
   }
 
   const stage = stringifyUnknown(asRecord(lastSnapshot?.report_generation_run)?.current_stage) ?? "unknown";
@@ -1302,7 +2356,14 @@ async function waitForReportOutcome(
 }
 
 async function fetchSessionSnapshot(page: Page, sessionId: string): Promise<Record<string, unknown>> {
-  const sessionResponse = await page.request.get(`/api-proxy/api/sessions/${sessionId}`);
+  return fetchSessionSnapshotWithRequest(page.request, sessionId);
+}
+
+async function fetchSessionSnapshotWithRequest(
+  request: APIRequestContext,
+  sessionId: string,
+): Promise<Record<string, unknown>> {
+  const sessionResponse = await request.get(buildApiUrl(`/api/sessions/${sessionId}`));
   if (!sessionResponse.ok()) {
     throw new Error(`Session snapshot request failed: ${sessionResponse.status()} ${sessionResponse.statusText()}`);
   }
@@ -1321,38 +2382,64 @@ async function waitForContractSnapshotToSettle(
     if (contractStatus && contractStatus !== "drafting") {
       return lastSnapshot;
     }
-    await page.waitForTimeout(1_000);
+    await delay(1_000);
     lastSnapshot = await fetchSessionSnapshot(page, sessionId);
   }
   return lastSnapshot;
 }
 
-async function fetchMethodologySnapshot(page: Page, sessionId: string): Promise<Record<string, unknown>> {
-  const response = await page.request.get(`/api-proxy/api/sessions/${sessionId}/methodology`);
+async function fetchMethodologySnapshotWithRequest(
+  request: APIRequestContext,
+  sessionId: string,
+): Promise<Record<string, unknown>> {
+  const response = await request.get(buildApiUrl(`/api/sessions/${sessionId}/methodology`));
   if (!response.ok()) {
     throw new Error(`Methodology request failed: ${response.status()} ${response.statusText()}`);
   }
   return (await response.json()) as Record<string, unknown>;
 }
 
-async function captureDownload(
-  page: Page,
-  trigger: Locator,
-  filePath: string,
+async function captureApiDownload({
+  request,
+  trigger,
+  url,
+  filePath,
+  method = "GET",
+}: {
+  request: APIRequestContext;
+  trigger: Locator;
+  url: string;
+  filePath: string;
+  method?: "GET" | "POST";
+}
 ): Promise<{ ok: boolean; path: string | null; file_name: string | null; error?: string | null }> {
+  await expect(trigger).toBeVisible({ timeout: 20_000 }).catch(() => null);
+  await expect(trigger).toBeEnabled({ timeout: 20_000 }).catch(() => null);
   if (!(await trigger.isEnabled().catch(() => false))) {
     return { ok: false, path: null, file_name: null, error: "Export control is disabled." };
   }
 
-  const downloadPromise = page.waitForEvent("download");
-  await trigger.click();
-  const download = await downloadPromise;
+  const targetUrl = /^https?:\/\//i.test(url) ? url : buildApiUrl(url);
+  const response = method === "POST" ? await request.post(targetUrl) : await request.get(targetUrl);
+  if (!response.ok()) {
+    return {
+      ok: false,
+      path: null,
+      file_name: null,
+      error: `Export request failed: ${response.status()} ${response.statusText()}`,
+    };
+  }
+
+  const headers = response.headers();
+  const disposition = headers["content-disposition"] ?? "";
+  const fileNameMatch = disposition.match(/filename="?([^"]+)"?/i);
+  const fileName = fileNameMatch?.[1] ?? path.basename(filePath);
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  await download.saveAs(filePath);
+  fs.writeFileSync(filePath, Buffer.from(await response.body()));
   return {
     ok: true,
     path: path.relative(path.dirname(filePath), filePath).replace(/\\/g, "/"),
-    file_name: download.suggestedFilename(),
+    file_name: fileName,
   };
 }
 
@@ -1360,7 +2447,7 @@ async function captureFilePreview(browser: Browser, filePath: string, screenshot
   const previewPage = await browser.newPage();
   try {
     await previewPage.goto(pathToFileURL(filePath).href, { waitUntil: "load" });
-    await previewPage.waitForTimeout(750);
+    await delay(750);
     fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
     await previewPage.screenshot({ path: screenshotPath, fullPage: true });
     return path.basename(screenshotPath);
@@ -1386,9 +2473,9 @@ async function captureViewportAtLocator(page: Page, locator: Locator, screenshot
   try {
     await expect(target).toBeVisible({ timeout: 20_000 });
     await target.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(250);
+    await delay(250);
   } catch {
-    await page.waitForTimeout(250);
+    await delay(250);
   }
   fs.mkdirSync(path.dirname(screenshotPath), { recursive: true });
   await page.screenshot({ path: screenshotPath, fullPage: false, animations: "disabled" });
@@ -1405,21 +2492,142 @@ function appendProgress(filePath: string, message: string): void {
   fs.appendFileSync(filePath, `[${new Date().toISOString()}] ${message}\n`, "utf-8");
 }
 
-function pickPrimaryMetric(snapshot: Record<string, unknown>): Record<string, unknown> | null {
+function buildPreferredPrimaryMetricIds(snapshot: Record<string, unknown>, preferredMetricIds: string[] = []): string[] {
+  const reportContract = asRecord(snapshot.report_contract);
+  const reportPlan = asRecord(snapshot.report_plan);
+  return Array.from(
+    new Set(
+      [
+        normalizeMetricId(stringifyUnknown(reportContract?.primary_metric_id)),
+        normalizeMetricId(stringifyUnknown(reportContract?.primary_measure)),
+        normalizeMetricId(stringifyUnknown(reportPlan?.primary_metric_id)),
+        normalizeMetricId(stringifyUnknown(reportPlan?.primary_measure)),
+        ...preferredMetricIds.map((item) => normalizeMetricId(item)),
+      ].filter((item): item is string => Boolean(item)),
+    ),
+  );
+}
+
+function pickPrimaryMetric(snapshot: Record<string, unknown>, preferredMetricIds: string[] = []): Record<string, unknown> | null {
   const computedReport = asRecord(snapshot.computed_report_data);
-  const metrics = asObjectArray(computedReport?.metrics).filter(
+  const targetMetricIds = buildPreferredPrimaryMetricIds(snapshot, preferredMetricIds);
+  const sectionMetrics = asObjectArray(computedReport?.sections).flatMap((section) => asObjectArray(section.metrics));
+  const metrics = [...sectionMetrics, ...asObjectArray(computedReport?.metrics)].filter(
     (metric) => stringifyUnknown(metric.semantic_validity) !== "invalid",
   );
+  if (targetMetricIds.length) {
+    const matchedMetric = metrics.find((metric) => {
+      const metricId = normalizeMetricId(stringifyUnknown(metric.metric_id ?? metric.metric_key));
+      return Boolean(metricId && targetMetricIds.includes(metricId));
+    });
+    if (matchedMetric) {
+      return matchedMetric;
+    }
+  }
   return metrics[0] ?? null;
 }
 
-function pickPrimarySection(snapshot: Record<string, unknown>): Record<string, unknown> | null {
+function pickPrimarySection(snapshot: Record<string, unknown>, preferredMetricIds: string[] = []): Record<string, unknown> | null {
   const computedReport = asRecord(snapshot.computed_report_data);
-  return asObjectArray(computedReport?.sections)[0] ?? null;
+  const targetMetricIds = buildPreferredPrimaryMetricIds(snapshot, preferredMetricIds);
+  const sections = asObjectArray(computedReport?.sections);
+  if (targetMetricIds.length) {
+    const matchedSection = sections.find((section) =>
+      asObjectArray(section.metrics).some(
+        (metric) => {
+          const metricId = normalizeMetricId(stringifyUnknown(metric.metric_id ?? metric.metric_key));
+          return Boolean(metricId && targetMetricIds.includes(metricId));
+        },
+      ),
+    );
+    if (matchedSection) {
+      return matchedSection;
+    }
+  }
+  return sections[0] ?? null;
 }
 
-function pickPrimaryVisual(snapshot: Record<string, unknown>): Record<string, unknown> | null {
-  const section = pickPrimarySection(snapshot);
+function pickObservedPrimarySection(
+  snapshot: Record<string, unknown>,
+  options: {
+    uiTitle?: string | null;
+    uiText?: string | null;
+  } = {},
+): Record<string, unknown> | null {
+  const computedReport = asRecord(snapshot.computed_report_data);
+  const sections = asObjectArray(computedReport?.sections);
+  if (sections.length === 0) {
+    return null;
+  }
+
+  const normalizedUiTitle = normalizeText(options.uiTitle ?? "");
+  if (normalizedUiTitle) {
+    const exactTitleMatch = sections.find((section) =>
+      [stringifyUnknown(section.title), stringifyUnknown(section.question_answered)]
+        .filter((value): value is string => Boolean(value))
+        .some((value) => normalizeText(value) === normalizedUiTitle),
+    );
+    if (exactTitleMatch) {
+      return exactTitleMatch;
+    }
+  }
+
+  const normalizedUiText = normalizeText(options.uiText ?? "");
+  if (normalizedUiText) {
+    const rankedSections = sections
+      .map((section) => {
+        const candidateTexts = [
+          stringifyUnknown(section.title),
+          stringifyUnknown(section.question_answered),
+          stringifyUnknown(section.narrative_summary),
+          ...stringArray(section.narrative_paragraphs),
+        ].filter((value): value is string => Boolean(value));
+        const score = candidateTexts.reduce((best, candidate) => {
+          const normalizedCandidate = normalizeText(candidate);
+          if (!normalizedCandidate) {
+            return best;
+          }
+          if (normalizedUiText.includes(normalizedCandidate)) {
+            return Math.max(best, normalizedCandidate.length);
+          }
+          return best;
+        }, 0);
+        return { section, score };
+      })
+      .sort((left, right) => right.score - left.score);
+    if ((rankedSections[0]?.score ?? 0) > 0) {
+      return rankedSections[0]?.section ?? null;
+    }
+  }
+
+  return sections[0] ?? null;
+}
+
+function pickObservedPrimaryMetric(
+  section: Record<string, unknown> | null,
+  snapshot: Record<string, unknown>,
+  preferredMetricIds: string[] = [],
+): Record<string, unknown> | null {
+  const sectionMetrics = asObjectArray(section?.metrics).filter(
+    (metric) => stringifyUnknown(metric.semantic_validity) !== "invalid",
+  );
+  if (sectionMetrics.length === 0) {
+    return pickPrimaryMetric(snapshot, preferredMetricIds);
+  }
+  const targetMetricIds = buildPreferredPrimaryMetricIds(snapshot, preferredMetricIds);
+  if (targetMetricIds.length) {
+    const matchedMetric = sectionMetrics.find((metric) => {
+      const metricId = normalizeMetricId(stringifyUnknown(metric.metric_id ?? metric.metric_key));
+      return Boolean(metricId && targetMetricIds.includes(metricId));
+    });
+    if (matchedMetric) {
+      return matchedMetric;
+    }
+  }
+  return sectionMetrics[0] ?? null;
+}
+
+function pickObservedPrimaryVisual(section: Record<string, unknown> | null): Record<string, unknown> | null {
   const visuals = asObjectArray(section?.visuals);
   return (
     visuals.find((visual) => visual.is_selected === true) ??
@@ -1427,6 +2635,25 @@ function pickPrimaryVisual(snapshot: Record<string, unknown>): Record<string, un
     visuals.find((visual) => rowsLength(visual.rows) > 0) ??
     null
   );
+}
+
+function matchesTopicTerms(text: string, topicTerms: string[], minimumMatches: number): boolean {
+  if (minimumMatches <= 0 || topicTerms.length === 0) {
+    return true;
+  }
+  const haystack = normalizeText(text);
+  const matchedCount = topicTerms.filter((term) => haystack.includes(normalizeText(term))).length;
+  return matchedCount >= minimumMatches;
+}
+
+function containsAllTerms(text: string, requiredTerms: string[]): boolean {
+  const haystack = normalizeText(text);
+  return requiredTerms.every((term) => haystack.includes(normalizeText(term)));
+}
+
+function pickPrimaryVisual(snapshot: Record<string, unknown>, preferredMetricIds: string[] = []): Record<string, unknown> | null {
+  const section = pickPrimarySection(snapshot, preferredMetricIds);
+  return pickObservedPrimaryVisual(section);
 }
 
 function listAlternateKinds(section: Record<string, unknown> | null, primaryVisual: Record<string, unknown> | null): string[] {

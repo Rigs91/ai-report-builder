@@ -17,6 +17,7 @@ type ReportFollowUpPanelProps = {
   onSubmit: (question: string) => Promise<void>;
   onApplyChange: (turnId: string, choiceId?: string) => Promise<void>;
   onPromoteToRevision: (prompt: string) => Promise<void>;
+  onPromoteToNewSection?: (prompt: string) => void;
   onPromoteToNewQuestion: (prompt: string) => void;
   onOpenAdjust: () => void;
 };
@@ -58,6 +59,7 @@ export function ReportFollowUpPanel({
   onSubmit,
   onApplyChange,
   onPromoteToRevision,
+  onPromoteToNewSection,
   onPromoteToNewQuestion,
   onOpenAdjust,
 }: ReportFollowUpPanelProps) {
@@ -182,10 +184,24 @@ export function ReportFollowUpPanel({
                           Why this path: {turn.why_this_path}
                         </p>
                       ) : null}
+                      {turn.provider_note ? (
+                        <div className="rounded-[16px] border border-amber-300/70 bg-amber-50 px-3 py-3 text-sm leading-6 text-amber-900">
+                          {turn.provider_note}
+                        </div>
+                      ) : null}
                     </div>
 
                     {proposal ? (
                       <div className="rounded-[18px] border border-line bg-white/85 p-4" data-testid={`follow-up-edit-proposal-${turn.turn_id}`}>
+                        {!turn.applied_at ? (
+                          <div className="mb-3 rounded-[16px] border border-dashed border-line bg-surface px-3 py-3 text-sm leading-6 text-muted">
+                            The report is unchanged until you apply this proposal. Ask / Explore stages the edit first,
+                            then regeneration happens only after
+                            {" "}
+                            <span className="font-semibold text-foreground">Apply change</span>
+                            .
+                          </div>
+                        ) : null}
                         <div className="flex flex-wrap items-center gap-2">
                           <Wand2 className="h-4 w-4 text-accent" />
                           <p className="text-sm font-semibold text-foreground">{proposal.summary}</p>
@@ -334,7 +350,22 @@ export function ReportFollowUpPanel({
                     {suggestedActions.length > 0 ? (
                       <div className="flex flex-wrap gap-2">
                         {suggestedActions.map((action) =>
-                          action.action === "report_revision" || action.action === "new_section" ? (
+                          action.action === "new_section" ? (
+                            <Button
+                              key={`${turn.turn_id}-${action.action}-${action.label}`}
+                              variant="secondary"
+                              onClick={() => {
+                                if (onPromoteToNewSection) {
+                                  onPromoteToNewSection(action.prompt ?? turn.question);
+                                  return;
+                                }
+                                onOpenAdjust();
+                              }}
+                              data-testid={`promote-follow-up-${slugify(action.action)}-${turn.turn_id}`}
+                            >
+                              {action.label}
+                            </Button>
+                          ) : action.action === "report_revision" ? (
                             <Button
                               key={`${turn.turn_id}-${action.action}-${action.label}`}
                               variant="secondary"

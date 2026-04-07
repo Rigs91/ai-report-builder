@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable
+from datetime import datetime, timedelta
 
 import pandas as pd
 import polars as pl
@@ -22,6 +23,20 @@ from app.models.contracts import (
 from app.services import report_contract_planner, report_visual_registry
 
 ROW_COUNT_MEASURE = "record_count"
+RELATIVE_TIME_FILTER_VALUES = {
+    "today",
+    "yesterday",
+    "this_week",
+    "last_week",
+    "this_month",
+    "last_month",
+    "this_year",
+    "last_year",
+    "past_7_days",
+    "past_30_days",
+}
+BOOLEAN_TRUE_FILTER_VALUES = {"1", "true", "t", "yes", "y"}
+BOOLEAN_FALSE_FILTER_VALUES = {"0", "false", "f", "no", "n"}
 
 
 def _humanize(value: str | None) -> str:
@@ -88,18 +103,142 @@ def _count_rows(dataframe: pl.DataFrame) -> int:
     return int(dataframe.height)
 
 
+def _coerce_datetime(value: object) -> datetime | None:
+    if value is None:
+        return None
+    parsed = pd.to_datetime(value, errors="coerce")
+    if pd.isna(parsed):
+        return None
+    moment = parsed.to_pydatetime() if hasattr(parsed, "to_pydatetime") else parsed
+    if getattr(moment, "tzinfo", None) is not None:
+        moment = moment.astimezone().replace(tzinfo=None)
+    return moment
+
+
+def _relative_filter_values(values: list[str]) -> tuple[list[str], list[str]]:
+    relative_values: list[str] = []
+    literal_values: list[str] = []
+    for value in values:
+        normalized = _normalized_text(str(value or ""))
+        if normalized in RELATIVE_TIME_FILTER_VALUES:
+            relative_values.append(normalized)
+        else:
+            literal_values.append(str(value))
+    return relative_values, literal_values
+
+
+def _coerce_boolean_filter_value(value: object) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if value == 1:
+            return True
+        if value == 0:
+            return False
+    normalized = _normalized_text(str(value or ""))
+    if normalized in BOOLEAN_TRUE_FILTER_VALUES:
+        return True
+    if normalized in BOOLEAN_FALSE_FILTER_VALUES:
+        return False
+    return None
+
+
+def _matches_relative_time_window(value: datetime, *, token: str, anchor_day) -> bool:
+    value_day = value.date()
+    current_week_start = anchor_day - timedelta(days=anchor_day.weekday())
+    current_week_end = current_week_start + timedelta(days=6)
+    last_week_start = current_week_start - timedelta(days=7)
+    last_week_end = current_week_start - timedelta(days=1)
+    current_month_start = anchor_day.replace(day=1)
+    if current_month_start.month == 1:
+        last_month_start = current_month_start.replace(year=current_month_start.year - 1, month=12)
+    else:
+        last_month_start = current_month_start.replace(month=current_month_start.month - 1)
+    last_month_end = current_month_start - timedelta(days=1)
+    past_7_day_start = anchor_day - timedelta(days=6)
+    past_30_day_start = anchor_day - timedelta(days=29)
+    if token == "today":
+        return value_day == anchor_day
+    if token == "yesterday":
+        return value_day == anchor_day - timedelta(days=1)
+    if token == "this_week":
+        return current_week_start <= value_day <= current_week_end
+    if token == "last_week":
+        return last_week_start <= value_day <= last_week_end
+    if token == "this_month":
+        return value_day.year == anchor_day.year and value_day.month == anchor_day.month
+    if token == "last_month":
+        return last_month_start <= value_day <= last_month_end
+    if token == "this_year":
+        return value_day.year == anchor_day.year
+    if token == "last_year":
+        return value_day.year == anchor_day.year - 1
+    if token == "past_7_days":
+        return past_7_day_start <= value_day <= anchor_day
+    if token == "past_30_days":
+        return past_30_day_start <= value_day <= anchor_day
+    return False
+
+
+def _relative_time_filter_mask(dataframe: pl.DataFrame, field_name: str, values: list[str]) -> pl.Series | None:
+    if field_name not in dataframe.columns:
+        return None
+    parsed_values = [_coerce_datetime(value) for value in dataframe.get_column(field_name).to_list()]
+    valid_values = [value for value in parsed_values if value is not None]
+    if not valid_values:
+        return None
+    anchor_day = max(valid_values).date()
+    mask = [
+        value is not None and any(_matches_relative_time_window(value, token=token, anchor_day=anchor_day) for token in values)
+        for value in parsed_values
+    ]
+    return pl.Series(mask, dtype=pl.Boolean)
+
+
 def _apply_filters(dataframe: pl.DataFrame, filters: list[ReportFilterSelection]) -> pl.DataFrame:
     filtered = dataframe
     for filter_item in filters:
         if filter_item.field_name not in filtered.columns or not filter_item.values:
             continue
-        allowed = {str(value) for value in filter_item.values}
-        filtered = filtered.filter(
-            pl.col(filter_item.field_name)
-            .cast(pl.Utf8, strict=False)
-            .fill_null("")
-            .is_in(list(allowed))
+        relative_values, literal_values = _relative_filter_values(filter_item.values)
+        relative_mask = (
+            _relative_time_filter_mask(filtered, filter_item.field_name, relative_values)
+            if relative_values
+            else None
         )
+        literal_mask = None
+        if literal_values:
+            column = filtered.get_column(filter_item.field_name)
+            exact_mask = column.cast(pl.Utf8, strict=False).fill_null("").is_in(list({str(value) for value in literal_values}))
+            boolean_values = {
+                parsed
+                for value in literal_values
+                if (parsed := _coerce_boolean_filter_value(value)) is not None
+            }
+            boolean_mask = None
+            if boolean_values:
+                parsed_column_values = [_coerce_boolean_filter_value(value) for value in column.to_list()]
+                if any(value is not None for value in parsed_column_values):
+                    boolean_mask = pl.Series(
+                        [
+                            value in boolean_values if value is not None else False
+                            for value in parsed_column_values
+                        ],
+                        dtype=pl.Boolean,
+                    )
+            if boolean_mask is not None:
+                literal_mask = exact_mask | boolean_mask
+            else:
+                literal_mask = exact_mask
+        if relative_mask is not None and literal_mask is not None:
+            filtered = filtered.filter(relative_mask | literal_mask)
+            continue
+        if relative_mask is not None:
+            filtered = filtered.filter(relative_mask)
+            continue
+        if literal_mask is not None:
+            filtered = filtered.filter(literal_mask)
+            continue
     return filtered
 
 
@@ -252,6 +391,26 @@ def _derived_metric_row_values(dataframe: pl.DataFrame, metric_spec: MetricSpec)
                 excluded_count += 1
                 continue
             values.append(float(minuend_value) - float(subtrahend_value))
+            valid_count += 1
+        return values, valid_count, excluded_count
+
+    if metric_spec.formula_kind == "numeric_greater_than_share":
+        left_field = metric_spec.source_field_map.get("left_operand") or (metric_spec.source_fields[0] if metric_spec.source_fields else None)
+        right_field = metric_spec.source_field_map.get("right_operand") or (metric_spec.source_fields[1] if len(metric_spec.source_fields) > 1 else None)
+        left_series = _safe_numeric_series(dataframe, left_field)
+        right_series = _safe_numeric_series(dataframe, right_field)
+        if left_series is None or right_series is None:
+            return [None] * row_count, 0, row_count
+
+        values: list[float | None] = []
+        valid_count = 0
+        excluded_count = 0
+        for left_value, right_value in zip(left_series.to_list(), right_series.to_list(), strict=False):
+            if left_value is None or right_value is None:
+                values.append(None)
+                excluded_count += 1
+                continue
+            values.append(1.0 if float(left_value) > float(right_value) else 0.0)
             valid_count += 1
         return values, valid_count, excluded_count
 
@@ -815,24 +974,36 @@ def _kpi_visual_rows(
     dataframe: pl.DataFrame,
     primary_metric: MetricSpec,
     *,
-    benchmark_value: float,
+    benchmark_value: float | None,
+    lower_bound: float | None = None,
+    upper_bound: float | None = None,
 ) -> list[dict[str, object]]:
     actual_value, _, _ = _compute_metric(primary_metric, dataframe)
-    lower_bound = benchmark_value * 0.9 if benchmark_value else actual_value * 0.9
-    upper_bound = benchmark_value * 1.1 if benchmark_value else actual_value * 1.1
+    resolved_target = benchmark_value if benchmark_value is not None else None
+    resolved_lower = lower_bound
+    resolved_upper = upper_bound
+    if resolved_target is not None and resolved_lower is None:
+        resolved_lower = 0.0
+    if resolved_target is not None and resolved_upper is None:
+        resolved_upper = resolved_target * 1.1
     return [
         {
             "label": primary_metric.name,
             "Actual": round(actual_value, 4),
-            "Target": round(benchmark_value, 4),
-            "Lower Bound": round(lower_bound, 4),
-            "Upper Bound": round(upper_bound, 4),
-            "Variance": round(actual_value - benchmark_value, 4),
+            "Target": round(resolved_target, 4) if resolved_target is not None else None,
+            "Lower Bound": round(resolved_lower, 4) if resolved_lower is not None else None,
+            "Upper Bound": round(resolved_upper, 4) if resolved_upper is not None else None,
+            "Variance": round(actual_value - resolved_target, 4) if resolved_target is not None else None,
         }
     ]
 
 
-def _visual_payload_for_spec(dataframe: pl.DataFrame, visual: VisualSpec, section: SectionSpec) -> dict[str, object]:
+def _visual_payload_for_spec(
+    dataframe: pl.DataFrame,
+    visual: VisualSpec,
+    section: SectionSpec,
+    semantic_model: SemanticModel,
+) -> dict[str, object]:
     if not section.metrics:
         return {"rows": [], "x_key": "label", "y_keys": []}
     primary_metric = section.metrics[0]
@@ -929,12 +1100,19 @@ def _visual_payload_for_spec(dataframe: pl.DataFrame, visual: VisualSpec, sectio
         rows = _dimension_rows(dataframe, grouping, primary_metric, comparison_metric, limit=visual.top_n or visual.limit)
         return {"rows": rows, "x_key": "label", "y_keys": [primary_metric.name]}
     if visual_kind in {"kpi_card", "multi_kpi_panel", "kpi_variance", "bullet_chart", "progress_bar", "traffic_light"}:
-        benchmark_value, _, _ = _compute_metric(primary_metric, dataframe)
-        if grouping and grouping in dataframe.columns:
-            benchmark_rows = _dimension_rows(dataframe, grouping, primary_metric, comparison_metric, limit=visual.top_n or visual.limit)
-            if benchmark_rows:
-                benchmark_value = sum(float(row.get(primary_metric.name, 0.0) or 0.0) for row in benchmark_rows) / max(len(benchmark_rows), 1)
-        rows = _kpi_visual_rows(dataframe, primary_metric, benchmark_value=benchmark_value)
+        benchmark_policy = _matching_benchmark_policy(
+            semantic_model,
+            metric_key=primary_metric.metric_key,
+            metric_id=primary_metric.metric_id,
+            metric_name=primary_metric.name,
+        )
+        rows = _kpi_visual_rows(
+            dataframe,
+            primary_metric,
+            benchmark_value=getattr(benchmark_policy, "target_value", None),
+            lower_bound=getattr(benchmark_policy, "lower_bound_value", None),
+            upper_bound=getattr(benchmark_policy, "upper_bound_value", None),
+        )
         return {
             "rows": rows,
             "x_key": "label",
@@ -982,7 +1160,7 @@ def _compute_section(section: SectionSpec, dataframe: pl.DataFrame, semantic_mod
             )
         )
     for visual_spec in section.visuals:
-        payload = _visual_payload_for_spec(scoped_frame, visual_spec, section)
+        payload = _visual_payload_for_spec(scoped_frame, visual_spec, section, semantic_model)
         rows = list(payload.get("rows", []))
         visuals.append(
             ComputedVisualData(
@@ -1131,15 +1309,35 @@ def build_computed_report_data(
         if len(metrics) >= hero_limit:
             break
     if not metrics:
-        metrics = [
-            section.metrics[0]
+        fallback_candidates = [
+            (section, section.metrics[0])
             for section in sections
-            if section.metrics and section.section_id in {
+            if section.metrics
+            and section.section_id in {
                 planned_section.section_id
                 for planned_section in plan.sections
                 if planned_section.surface == "report"
             }
-        ][:hero_limit]
+            and (count_question or not _metric_is_count_only(section.metrics[0]))
+        ]
+        if not fallback_candidates:
+            fallback_candidates = [
+                (section, section.metrics[0])
+                for section in sections
+                if section.metrics and section.section_id in {
+                    planned_section.section_id
+                    for planned_section in plan.sections
+                    if planned_section.surface == "report"
+                }
+            ]
+        for _section, metric in fallback_candidates:
+            identity = metric.metric_key or metric.semantic_group or _metric_identity(metric)
+            if identity in seen_metric_keys:
+                continue
+            seen_metric_keys.add(identity)
+            metrics.append(metric)
+            if len(metrics) >= hero_limit:
+                break
     visuals = [visual for section in sections for visual in section.visuals][:8]
     formula_notes = [
         " | ".join(

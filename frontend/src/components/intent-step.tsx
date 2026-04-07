@@ -104,6 +104,33 @@ type KPIRegistryCandidate = NonNullable<SemanticModel["kpi_candidates"]>[number]
 type KpiEvidenceCandidate = KPIRegistryCandidate;
 type SuggestedQuestionCandidate = SuggestedReportQuestion;
 
+function suggestionPriority(suggestion: SuggestedQuestionCandidate): number {
+  const suggestionRecord = suggestion as unknown as Record<string, unknown>;
+  const source = String(suggestionRecord.source ?? "").trim().toLowerCase();
+  const groundingLine = String(suggestionRecord.grounding_line ?? "").trim().toLowerCase();
+  const qualityScore = Number(suggestionRecord.quality_score ?? 0);
+  const evidenceFields = Array.isArray(suggestionRecord.evidence_fields)
+    ? (suggestionRecord.evidence_fields as unknown[])
+    : [];
+
+  let score = 0;
+  if (source && source !== "ui") {
+    score += 20;
+  }
+  if (source === "report_intent" || source === "report_contract") {
+    score += 10;
+  }
+  if (groundingLine && groundingLine !== "default story title") {
+    score += 5;
+  }
+  if (suggestion.primary_metric_id || String(suggestionRecord.primary_measure ?? "").trim()) {
+    score += 4;
+  }
+  score += Math.min(10, Number.isFinite(qualityScore) ? qualityScore : 0);
+  score += Math.min(5, evidenceFields.length);
+  return score;
+}
+
 export interface ReportContractConfirmPayload {
   operator_question?: string;
   decision_summary?: string;
@@ -195,9 +222,15 @@ function ReportContractEditor({
         ? `For this dataset, the semantic model says each row represents ${sentenceCase(semanticModel.grain)}. It does not change the data. It translates the cleaned working layer into KPIs and visuals, and tells Module 4 which fields are safe to count, group, and trend.`
         : "The semantic model is the system's structured understanding of the cleaned working layer. It does not change the dataset. It translates the cleaned working layer into KPIs and visuals for Module 4."
     }`;
+  const fallbackStoryTitle =
+    reportStoryboard?.story_title ??
+    reportContract?.story_title ??
+    reportIntent?.decision_summary ??
+    reportContract?.decision_summary ??
+    operatorQuestion;
 
   const [decisionSummary, setDecisionSummary] = useState(reportIntent?.decision_summary ?? reportContract?.decision_summary ?? "");
-  const [storyTitle, setStoryTitle] = useState(reportStoryboard?.story_title ?? "");
+  const [storyTitle, setStoryTitle] = useState(fallbackStoryTitle);
   const [subtitle, setSubtitle] = useState(reportStoryboard?.subtitle ?? "");
   const [audience, setAudience] = useState<AudienceOption>(reportIntent?.audience ?? reportContract?.audience ?? "general");
   const [reportMode, setReportMode] = useState<ReportMode>(reportStoryboard?.report_mode ?? reportContract?.report_mode ?? "executive");
@@ -217,7 +250,7 @@ function ReportContractEditor({
 
   const derivedKpiEvidence = useMemo(() => buildDerivedKpiEvidence(prompt, semanticModel ?? null), [prompt, semanticModel]);
   const effectiveDecisionSummary = decisionSummaryDirty ? decisionSummary : reportIntent?.decision_summary ?? reportContract?.decision_summary ?? "";
-  const effectiveStoryTitle = storyTitleDirty ? storyTitle : typedReportStoryboard?.story_title ?? "";
+  const effectiveStoryTitle = storyTitleDirty ? storyTitle : fallbackStoryTitle;
   const effectiveSubtitle = subtitleDirty ? subtitle : typedReportStoryboard?.subtitle ?? "";
   const effectiveAudience = audienceDirty ? audience : reportIntent?.audience ?? reportContract?.audience ?? "general";
   const effectiveReportMode = reportModeDirty ? reportMode : typedReportStoryboard?.report_mode ?? reportContract?.report_mode ?? "executive";
@@ -225,7 +258,9 @@ function ReportContractEditor({
   const effectiveBlocks = blocksDirty ? blocks : typedReportStoryboard?.blocks ?? reportContract?.analysis_blocks ?? [];
   const effectiveFollowUpAnswers = followUpAnswersDirty ? followUpAnswers : typedReportStoryboard?.follow_up_answers ?? reportContract?.follow_up_answers ?? {};
   const effectiveCaveatsText = caveatsDirty ? caveatsText : (typedReportStoryboard?.caveats ?? reportContract?.caveats ?? []).join("\n");
-  const unansweredFollowUps = (reportStoryboard?.follow_up_questions ?? []).filter((question) => !(effectiveFollowUpAnswers[question] ?? "").trim());
+  const unansweredFollowUps = (reportStoryboard?.follow_up_questions ?? reportContract?.follow_up_questions ?? []).filter(
+    (question) => !(effectiveFollowUpAnswers[question] ?? "").trim(),
+  );
   const isPreparing = isBuildingSemanticModel || isBuildingReportContract;
   const hasDraft = effectiveBlocks.length > 0 && contractStatus !== "drafting";
   const hasConfirmed = contractStatus === "confirmed";
@@ -245,11 +280,37 @@ function ReportContractEditor({
   const plannerRetryHint = reportIntent?.strategy_retry_hint ?? reportContract?.strategy_retry_hint ?? null;
   const plannerCost = reportIntent?.strategy_estimated_cost_usd ?? reportContract?.strategy_estimated_cost_usd ?? null;
   const suggestedQuestions = useMemo(
-    () =>
-      ((reportIntent?.suggested_questions as SuggestedQuestionCandidate[] | undefined) ??
-        (reportContract?.suggested_questions as SuggestedQuestionCandidate[] | undefined) ??
-        []).slice(0, 4),
-    [reportContract?.suggested_questions, reportIntent?.suggested_questions],
+    () => {
+      const candidates = [
+        ...((((reportIntent as Record<string, unknown> | null | undefined)?.question_opportunities as SuggestedQuestionCandidate[] | undefined) ?? [])),
+        ...((((reportContract as Record<string, unknown> | null | undefined)?.question_opportunities as SuggestedQuestionCandidate[] | undefined) ?? [])),
+        ...(((reportIntent?.suggested_questions as SuggestedQuestionCandidate[] | undefined) ?? [])),
+        ...(((reportContract?.suggested_questions as SuggestedQuestionCandidate[] | undefined) ?? [])),
+      ];
+      const deduped = new Map<string, { suggestion: SuggestedQuestionCandidate; priority: number }>();
+      for (const suggestion of candidates) {
+        const question = suggestion.question.trim();
+        if (!question) {
+          continue;
+        }
+        const key = question.toLowerCase();
+        const priority = suggestionPriority(suggestion);
+        const existing = deduped.get(key);
+        if (!existing || priority > existing.priority) {
+          deduped.set(key, { suggestion, priority });
+        }
+      }
+      return Array.from(deduped.values())
+        .sort((left, right) => {
+          if (right.priority !== left.priority) {
+            return right.priority - left.priority;
+          }
+          return left.suggestion.question.localeCompare(right.suggestion.question);
+        })
+        .map((entry) => entry.suggestion)
+        .slice(0, 4);
+    },
+    [reportContract, reportIntent],
   );
   const hasBackendSuggestions = suggestedQuestions.length > 0;
   const confirmDisabled =
@@ -264,7 +325,7 @@ function ReportContractEditor({
 
   function handleResetFromQuestion() {
     setDecisionSummary(reportIntent?.decision_summary ?? reportContract?.decision_summary ?? "");
-    setStoryTitle(reportStoryboard?.story_title ?? "");
+    setStoryTitle(fallbackStoryTitle);
     setSubtitle(reportStoryboard?.subtitle ?? "");
     setAudience(reportIntent?.audience ?? reportContract?.audience ?? "general");
     setReportMode(reportStoryboard?.report_mode ?? reportContract?.report_mode ?? "executive");
@@ -569,10 +630,10 @@ function ReportContractEditor({
             </div>
           </details>
 
-          {(reportStoryboard?.follow_up_questions ?? []).length > 0 ? (
+          {(reportStoryboard?.follow_up_questions ?? reportContract?.follow_up_questions ?? []).length > 0 ? (
             <div className="space-y-3 rounded-[22px] border border-line bg-surface p-4">
               <div className="flex items-center gap-2"><WandSparkles className="h-4 w-4 text-warning" /><p className="text-sm font-semibold text-foreground">What still needs your answer</p><InfoHint label="Follow-up questions" detail="These answers are required before the storyboard can be confirmed cleanly." /></div>
-              {(reportStoryboard?.follow_up_questions ?? []).map((question) => (
+              {(reportStoryboard?.follow_up_questions ?? reportContract?.follow_up_questions ?? []).map((question) => (
                 <FieldArea key={question} label={question} info="Answer this so the storyboard can be confirmed."><input value={effectiveFollowUpAnswers[question] ?? ""} onChange={(event) => { setFollowUpAnswers({ ...effectiveFollowUpAnswers, [question]: event.target.value }); setFollowUpAnswersDirty(true); }} className="w-full rounded-[16px] border border-line bg-white px-3 py-2 text-sm leading-6 text-foreground outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20" /></FieldArea>
               ))}
               {unansweredFollowUps.length > 0 ? <div className="rounded-[20px] border border-warning/30 bg-warning-soft/35 px-4 py-3 text-sm leading-6 text-muted">{`${unansweredFollowUps.length} follow-up question${unansweredFollowUps.length === 1 ? "" : "s"} still need answers before confirmation.`}</div> : null}

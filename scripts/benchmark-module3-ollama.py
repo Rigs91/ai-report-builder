@@ -23,7 +23,7 @@ if str(BACKEND_ROOT) not in sys.path:
 from app.main import app  # noqa: E402
 
 
-DEFAULT_MODELS = ["phi4:14b", "gpt-oss:20b", "qwen3:30b"]
+DEFAULT_MODELS = ["phi4:14b", "qwen2.5:14b", "qwen3:30b"]
 DEFAULT_PROMPT = (
     "Show encounter volume, financial exposure, and payer mix trends for leadership review."
 )
@@ -43,7 +43,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--workbook",
-        default=r"C:\Users\Owner\Downloads\synthetic_ehr_sql_extract_messy_5000.xlsx",
+        default=str(REPO_ROOT / "sample datasets" / "healthcare_showcase_1000.xlsx"),
         help="Path to the workbook to use as the benchmark input.",
     )
     parser.add_argument(

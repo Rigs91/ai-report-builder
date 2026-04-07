@@ -218,6 +218,7 @@ def run_fixture_eval_suite(settings: AppSettings, dataset_ids: list[str] | None 
                 working_layer_summary=repair_result.working_layer_summary,
                 residual_risk_summary=repair_result.residual_risk_summary,
                 modeling_readiness=repair_result.modeling_readiness,
+                semantic_pack=None,
                 semantic_model=semantic_model,
                 report_contract=report_contract,
                 report_intent=report_intent,

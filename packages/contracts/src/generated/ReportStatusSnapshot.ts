@@ -13,6 +13,8 @@ export type SelectedSheet = string | null;
 export type SupportingSheets = string[];
 export type RawUploadAvailable = boolean;
 export type CleanedDatasetAvailable = boolean;
+export type SemanticPackName = string | null;
+export type SemanticPackAvailable = boolean;
 export type Title = string;
 export type SessionId1 = string;
 export type Module = "upload" | "repair" | "intent" | "contract" | "report";
@@ -87,6 +89,8 @@ export interface SessionState {
   supporting_sheets?: SupportingSheets;
   raw_upload_available?: RawUploadAvailable;
   cleaned_dataset_available?: CleanedDatasetAvailable;
+  semantic_pack_name?: SemanticPackName;
+  semantic_pack_available?: SemanticPackAvailable;
 }
 export interface RunState {
   title?: Title;

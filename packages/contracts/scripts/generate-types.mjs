@@ -11,7 +11,12 @@ const outDir = path.join(root, "src");
 const generatedDir = path.join(outDir, "generated");
 const indexFile = path.join(outDir, "index.ts");
 
-await rm(generatedDir, { recursive: true, force: true });
+await rm(generatedDir, {
+  recursive: true,
+  force: true,
+  maxRetries: 10,
+  retryDelay: 100,
+});
 await rm(path.join(outDir, "generated.ts"), { force: true });
 await mkdir(generatedDir, { recursive: true });
 

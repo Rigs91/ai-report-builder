@@ -20,6 +20,7 @@
             "datetime_diff_minutes",
             "datetime_diff_hours",
             "numeric_difference",
+            "numeric_greater_than_share",
             "non_null_rate",
             "categorical_share"
           ],
@@ -219,6 +220,42 @@
           "default": null,
           "title": "Target Hint"
         },
+        "target_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Value"
+        },
+        "lower_bound_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lower Bound Value"
+        },
+        "upper_bound_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upper Bound Value"
+        },
         "rationale": {
           "title": "Rationale",
           "type": "string"
@@ -354,6 +391,66 @@
           "default": false,
           "title": "Distribution Only",
           "type": "boolean"
+        },
+        "governed_field_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Governed Field Id"
+        },
+        "governed_object_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Governed Object Name"
+        },
+        "phi_classification": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phi Classification"
+        },
+        "coverage_tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Tier"
+        },
+        "curation_priority": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Curation Priority"
         }
       },
       "required": [
@@ -446,6 +543,35 @@
         "type": "string"
       },
       "title": "Supportability Notes",
+      "type": "array"
+    },
+    "semantic_pack_name": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Semantic Pack Name"
+    },
+    "semantic_pack_applied": {
+      "default": false,
+      "title": "Semantic Pack Applied",
+      "type": "boolean"
+    },
+    "semantic_pack_match_count": {
+      "default": 0,
+      "title": "Semantic Pack Match Count",
+      "type": "integer"
+    },
+    "semantic_pack_objects": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Semantic Pack Objects",
       "type": "array"
     },
     "assumptions": {

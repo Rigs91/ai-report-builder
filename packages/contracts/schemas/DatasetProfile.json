@@ -734,6 +734,22 @@
           "default": 0,
           "title": "Column Count",
           "type": "integer"
+        },
+        "semantic_pack_candidate": {
+          "default": false,
+          "title": "Semantic Pack Candidate",
+          "type": "boolean"
+        },
+        "semantic_pack_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemanticPackSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -1250,6 +1266,67 @@
         "analysis_type"
       ],
       "title": "ReportSuitability",
+      "type": "object"
+    },
+    "SemanticPackSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "workbook_name": {
+          "title": "Workbook Name",
+          "type": "string"
+        },
+        "workbook_version": {
+          "title": "Workbook Version",
+          "type": "string"
+        },
+        "subject_area_count": {
+          "default": 0,
+          "title": "Subject Area Count",
+          "type": "integer"
+        },
+        "field_definition_count": {
+          "default": 0,
+          "title": "Field Definition Count",
+          "type": "integer"
+        },
+        "semantic_object_count": {
+          "default": 0,
+          "title": "Semantic Object Count",
+          "type": "integer"
+        },
+        "semantic_field_count": {
+          "default": 0,
+          "title": "Semantic Field Count",
+          "type": "integer"
+        },
+        "governed_kpi_count": {
+          "default": 0,
+          "title": "Governed Kpi Count",
+          "type": "integer"
+        },
+        "nlq_example_count": {
+          "default": 0,
+          "title": "Nlq Example Count",
+          "type": "integer"
+        },
+        "validation_issue_count": {
+          "default": 0,
+          "title": "Validation Issue Count",
+          "type": "integer"
+        },
+        "severity_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Severity Counts",
+          "type": "object"
+        }
+      },
+      "required": [
+        "workbook_name",
+        "workbook_version"
+      ],
+      "title": "SemanticPackSummary",
       "type": "object"
     },
     "SemanticRoleHypothesis": {

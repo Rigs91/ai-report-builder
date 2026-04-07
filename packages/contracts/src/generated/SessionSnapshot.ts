@@ -13,6 +13,8 @@ export type SelectedSheet = string | null;
 export type SupportingSheets = string[];
 export type RawUploadAvailable = boolean;
 export type CleanedDatasetAvailable = boolean;
+export type SemanticPackName = string | null;
+export type SemanticPackAvailable = boolean;
 export type Title = string;
 export type FileType = string;
 export type SelectedSheet1 = string | null;
@@ -31,8 +33,112 @@ export type ParseWarnings = string[];
 export type Profileable = boolean;
 export type Blocked = boolean;
 export type Notes = string[];
+export type SemanticPackCandidate = boolean;
+export type WorkbookName = string;
+export type WorkbookVersion = string;
+export type SubjectAreaCount = number;
+export type FieldDefinitionCount = number;
+export type SemanticObjectCount = number;
+export type SemanticFieldCount = number;
+export type GovernedKpiCount = number;
+export type NlqExampleCount = number;
+export type ValidationIssueCount = number;
 export type GeneratedAt = string;
 export type Title1 = string;
+export type WorkbookName1 = string;
+export type WorkbookVersion1 = string;
+export type SourcePath = string | null;
+export type CachedJsonPath = string | null;
+export type SubjectAreas = string[];
+export type FieldId = string;
+export type SubjectArea = string | null;
+export type Subdomain = string | null;
+export type CanonicalEntity = string | null;
+export type CanonicalFieldName = string;
+export type BusinessLabel = string;
+export type BusinessDefinition = string;
+export type DataType = string | null;
+export type SemanticRole = string | null;
+export type Grain = string | null;
+export type StandardMappingFamily = string | null;
+export type CommonSourceModules = string | null;
+export type JoinKeys = string[];
+export type DefaultAggregation = string | null;
+export type ReportingGroup = string | null;
+export type PhiClassification = string | null;
+export type CoverageTier = string | null;
+export type CurationPriority = string | null;
+export type AiSynonyms = string[];
+export type ReportingNotes = string | null;
+export type FieldDefinitions = SemanticPackFieldDefinition[];
+export type ObjectId = string;
+export type SemanticDomain = string | null;
+export type SemanticObjectName = string;
+export type ObjectType = string | null;
+export type BusinessGrain = string | null;
+export type Description = string;
+export type SourceEntities = string[];
+export type SourceSubjectAreas = string[];
+export type ConformedDimensions = string[];
+export type CoreDateFields = string[];
+export type RecommendedMeasures = string[];
+export type RecommendedDimensions = string[];
+export type DefaultFilters = string[];
+export type RowLevelSecurityKey = string | null;
+export type PiiProfile = string | null;
+export type SampleQuestions = string[];
+export type ModelingNotes = string | null;
+export type SemanticObjects = SemanticPackSemanticObject[];
+export type SemanticFieldId = string;
+export type SemanticObjectName1 = string;
+export type SemanticFieldName = string;
+export type FieldRole = string | null;
+export type DisplayFolder = string | null;
+export type BusinessLabel1 = string;
+export type SourceEntity = string | null;
+export type SourceField = string | null;
+export type SemanticDataType = string | null;
+export type DefaultAggregation1 = string | null;
+export type FormulaOrMappingLogic = string | null;
+export type HiddenByDefault = boolean;
+export type PiiMaskRule = string | null;
+export type CommonSynonyms = string[];
+export type ExampleQuestion = string | null;
+export type Notes1 = string | null;
+export type SemanticFields = SemanticPackSemanticField[];
+export type KpiId = string;
+export type KpiName = string;
+export type SubjectArea1 = string | null;
+export type SemanticObjectName2 = string | null;
+export type BusinessDefinition1 = string;
+export type CalculationLogic = string;
+export type NumeratorDefinition = string | null;
+export type DenominatorDefinition = string | null;
+export type DefaultTimeGrain = string | null;
+export type RecommendedDimensions1 = string[];
+export type CommonFilters = string[];
+export type DataQualityDependencies = string[];
+export type CautionNotes = string[];
+export type ExampleNlq = string | null;
+export type GovernedKpis = GovernedKpiDefinition[];
+export type PromptId = string;
+export type Persona = string | null;
+export type SubjectArea2 = string | null;
+export type NaturalLanguageQuestion = string;
+export type LikelySemanticObjects = string[];
+export type LikelyKpisOrFields = string[];
+export type SuggestedFilters = string[];
+export type OutputShape = string | null;
+export type AmbiguityNotes = string[];
+export type NlqExamples = SemanticPackNlqExample[];
+export type Code = string;
+export type Severity = "info" | "warning" | "error";
+export type Message = string;
+export type Sheet = string | null;
+export type RecordId = string | null;
+export type ValidationIssues = SemanticPackValidationIssue[];
+export type GeneratedAt1 = string;
+export type Title2 = string;
 export type SessionId1 = string;
 export type Module = "upload" | "repair" | "intent" | "contract" | "report";
 export type Status = "idle" | "running" | "blocked" | "needs_retry" | "complete";
@@ -45,7 +151,7 @@ export type StartedAt = string | null;
 export type LastError = string | null;
 export type RetryHint = string | null;
 export type Detail = string[];
-export type GeneratedAt1 = string;
+export type GeneratedAt2 = string;
 export type DatasetName1 = string | null;
 export type SelectedSheet2 = string | null;
 export type ResolvedDomain = string | null;
@@ -56,7 +162,7 @@ export type ReadinessStatus = "ready" | "ready_with_caveats" | "needs_review" | 
 export type Conclusion = string;
 export type KeyRisks = string[];
 export type PromisingSignals = string[];
-export type Title2 = string;
+export type Title3 = string;
 export type SessionId2 = string;
 export type DatasetName2 = string;
 export type PreferredDomain1 = "healthcare" | "auto" | "finance" | "supply_chain" | "commercial";
@@ -80,7 +186,7 @@ export type DomainHypothesisLabels = string[];
 export type Name1 = string;
 export type NormalizedName = string;
 export type DetectedType = string;
-export type SemanticRole = "measure" | "dimension" | "time" | "identifier" | "text" | "unknown";
+export type SemanticRole1 = "measure" | "dimension" | "time" | "identifier" | "text" | "unknown";
 export type SelectedWorkingType = string | null;
 export type NullCount = number;
 export type BlankCount = number;
@@ -113,12 +219,12 @@ export type Warnings = string[];
 export type Evidence2 = string[];
 export type Confidence1 = "low" | "medium" | "high";
 export type Fields = FieldProfile[];
-export type Code = string;
-export type Title3 = string;
-export type Description = string;
+export type Code1 = string;
+export type Title4 = string;
+export type Description1 = string;
 export type FieldName = string | null;
 export type AffectedFields = string[];
-export type Severity = "info" | "warning" | "error";
+export type Severity1 = "info" | "warning" | "error";
 export type Confidence2 = "low" | "medium" | "high";
 export type Evidence3 = string[];
 export type RecommendedNextAction = string | null;
@@ -142,6 +248,7 @@ export type DuplicateColumns = string[];
 export type DetectedTableShape = string;
 export type RowCount3 = number;
 export type ColumnCount3 = number;
+export type SemanticPackCandidate1 = boolean;
 export type CandidateMeasures1 = string[];
 export type CandidateDimensions1 = string[];
 export type CandidateTimeFields1 = string[];
@@ -194,7 +301,7 @@ export type ActionId = string;
 export type Kind = string;
 export type Category = string;
 export type TargetField = string | null;
-export type Description1 = string;
+export type Description2 = string;
 export type Rationale = string;
 export type Confidence7 = "low" | "medium" | "high";
 export type RequiresReview = boolean;
@@ -238,8 +345,8 @@ export type UnresolvedAmbiguities = string[];
 export type ClarificationNeeded = boolean;
 export type ClarificationQuestions = string[];
 export type OperatorBrief = string[];
-export type GeneratedAt2 = string;
-export type Title4 = string;
+export type GeneratedAt3 = string;
+export type Title5 = string;
 export type SessionId3 = string;
 export type DatasetName3 = string;
 export type QualityScoreBefore = number;
@@ -256,7 +363,7 @@ export type StrategyOutputTokens = number | null;
 export type StrategyTotalTokens = number | null;
 export type StrategyEstimatedCostUsd = number | null;
 export type StrategySummary = string[];
-export type Title5 = string;
+export type Title6 = string;
 export type Summary = string;
 export type ActionIds = string[];
 export type StrategyThemes = RepairStrategyTheme[];
@@ -264,8 +371,8 @@ export type Summary1 = string[];
 export type Actions = RepairAction[];
 export type Warnings1 = string[];
 export type LowConfidenceNotes = string[];
-export type GeneratedAt3 = string;
-export type Title6 = string;
+export type GeneratedAt4 = string;
+export type Title7 = string;
 export type SessionId4 = string;
 export type VersionId = string;
 export type SourceUploadName = string;
@@ -279,13 +386,13 @@ export type SafeForModelingFields = string[];
 export type RestrictedFields = string[];
 export type Readiness = "ready" | "ready_with_caveats" | "needs_review" | "blocked";
 export type CreatedAt1 = string;
-export type Title7 = string;
+export type Title8 = string;
 export type Timestamp = string;
 export type ActionId1 = string;
 export type Kind1 = string;
 export type Category1 = string;
 export type FieldName2 = string | null;
-export type Description2 = string;
+export type Description3 = string;
 export type Applied = boolean;
 export type Approved = boolean;
 export type Status3 = "applied" | "deferred" | "skipped" | "no_op" | "failed";
@@ -305,7 +412,7 @@ export type ResolutionLabel = string | null;
 export type ModelingStatus = ("safe" | "restricted" | "excluded") | null;
 export type ApprovedBy = string;
 export type TransformationLog = TransformationLogEntry[];
-export type Title8 = string;
+export type Title9 = string;
 export type SessionId5 = string;
 export type TotalRows = number;
 export type ApprovedActionIds = string[];
@@ -317,7 +424,7 @@ export type ActionId2 = string;
 export type Kind2 = string;
 export type Category2 = string;
 export type FieldName3 = string | null;
-export type Description3 = string;
+export type Description4 = string;
 export type Approved1 = boolean;
 export type Status4 = "applied" | "deferred" | "skipped" | "no_op" | "failed";
 export type BeforeExamples = string[];
@@ -337,8 +444,8 @@ export type DeferConsequence1 = string | null;
 export type ResolutionLabel1 = string | null;
 export type ModelingStatus1 = ("safe" | "restricted" | "excluded") | null;
 export type Entries = RepairExecutionReceiptEntry[];
-export type GeneratedAt4 = string;
-export type Title9 = string;
+export type GeneratedAt5 = string;
+export type Title10 = string;
 export type SessionId6 = string;
 export type DatasetName4 = string;
 export type CleanedDatasetVersionId = string | null;
@@ -355,7 +462,7 @@ export type ExcludedFields1 = string[];
 export type ModelingSafeFields = string[];
 export type RestrictedFields1 = string[];
 export type Name2 = string;
-export type SourceField = string | null;
+export type SourceField1 = string | null;
 export type WorkingType = string;
 export type SafeForModeling = boolean;
 export type Protected1 = boolean;
@@ -363,13 +470,13 @@ export type Excluded = boolean;
 export type Classification = "safe" | "restricted" | "protected" | "excluded";
 export type UsabilityDecision = ("safe" | "restricted" | "excluded") | null;
 export type RoleHint = "measure" | "dimension" | "time" | "identifier" | "text" | "unknown";
-export type Notes1 = string[];
+export type Notes2 = string[];
 export type ClassificationReason = string | null;
 export type DownstreamNote = string | null;
 export type Fields1 = WorkingFieldSummary[];
 export type Summary3 = string[];
-export type GeneratedAt5 = string;
-export type Title10 = string;
+export type GeneratedAt6 = string;
+export type Title11 = string;
 export type SessionId7 = string;
 export type CleanedDatasetVersionId1 = string | null;
 export type RowCount6 = number;
@@ -395,7 +502,7 @@ export type ActionFilters = WorkingLayerPreviewFilter[];
 export type FieldFilters = WorkingLayerPreviewFilter[];
 export type DeferredActionIds1 = string[];
 export type DeferredSummary = string[];
-export type GeneratedAt6 = string;
+export type GeneratedAt7 = string;
 export type AutoApplyCount = number;
 export type ReviewRequiredCount = number;
 export type ApprovedCount = number;
@@ -406,28 +513,28 @@ export type NextAction = string;
 export type WhatExecutesNow = string[];
 export type ResidualRisks = string[];
 export type CheckTaxonomy = string[];
-export type Title11 = string;
+export type Title12 = string;
 export type SessionId8 = string;
 export type Status5 = "ready" | "ready_with_caveats" | "needs_review" | "blocked";
 export type Summary4 = string[];
-export type Code1 = string;
-export type Severity1 = "info" | "warning" | "error";
-export type Title12 = string;
-export type Description4 = string;
+export type Code2 = string;
+export type Severity2 = "info" | "warning" | "error";
+export type Title13 = string;
+export type Description5 = string;
 export type AffectedFields1 = string[];
 export type WhyItMatters1 = string | null;
 export type NextReviewSurface = string | null;
 export type Items = ResidualRiskItem[];
-export type GeneratedAt7 = string;
-export type Title13 = string;
+export type GeneratedAt8 = string;
+export type Title14 = string;
 export type SessionId9 = string;
 export type DatasetName5 = string;
 export type EntityName = string;
-export type Grain = string;
+export type Grain1 = string;
 export type Name3 = string;
 export type BusinessName = string;
 export type Role3 = "measure" | "dimension" | "time" | "identifier" | "text";
-export type Description5 = string;
+export type Description6 = string;
 export type Aliases = string[];
 export type Confidence8 = "low" | "medium" | "high";
 export type TimeGrain = string | null;
@@ -444,23 +551,29 @@ export type AllowedAggregations = ("count" | "sum" | "average" | "median" | "sha
 export type PreferredAggregation = ("count" | "sum" | "average" | "median" | "share") | null;
 export type MetricEligibility = "eligible" | "restricted" | "disallowed";
 export type DistributionOnly = boolean;
+export type GovernedFieldId = string | null;
+export type GovernedObjectName = string | null;
+export type PhiClassification1 = string | null;
+export type CoverageTier1 = string | null;
+export type CurationPriority1 = string | null;
 export type Dimensions = SemanticField[];
 export type Measures = SemanticField[];
 export type TimeFields = SemanticField[];
-export type Title14 = string;
+export type Title15 = string;
 export type Name4 = string;
-export type Description6 = string;
+export type Description7 = string;
 export type FormulaHint = string;
 export type SourceFields = string[];
 export type Confidence9 = "low" | "medium" | "high";
 export type KpiCandidates = KPIRegistryCandidate[];
 export type MetricId = string;
-export type Title15 = string;
-export type Description7 = string;
+export type Title16 = string;
+export type Description8 = string;
 export type FormulaKind =
   | "datetime_diff_minutes"
   | "datetime_diff_hours"
   | "numeric_difference"
+  | "numeric_greater_than_share"
   | "non_null_rate"
   | "categorical_share";
 export type FormulaHint1 = string;
@@ -473,7 +586,7 @@ export type Confidence10 = "low" | "medium" | "high";
 export type Unit = string | null;
 export type Aggregation = string;
 export type TimeField = string | null;
-export type AmbiguityNotes = string[];
+export type AmbiguityNotes1 = string[];
 export type ExclusionRules = string[];
 export type DerivedMetrics = DerivedMetricDefinition[];
 export type MetricKey = string;
@@ -481,13 +594,20 @@ export type MetricLabel = string;
 export type BenchmarkFamily = string;
 export type Status6 = "available" | "needs_input" | "unsupported";
 export type TargetHint = string | null;
+export type TargetValue = number | null;
+export type LowerBoundValue = number | null;
+export type UpperBoundValue = number | null;
 export type Rationale1 = string;
 export type BenchmarkPolicies = SemanticBenchmarkPolicy[];
 export type SupportabilityNotes = string[];
+export type SemanticPackName1 = string | null;
+export type SemanticPackApplied = boolean;
+export type SemanticPackMatchCount = number;
+export type SemanticPackObjects = string[];
 export type Assumptions = string[];
 export type Warnings2 = string[];
-export type GeneratedAt8 = string;
-export type Title16 = string;
+export type GeneratedAt9 = string;
+export type Title17 = string;
 export type SessionId10 = string;
 export type Status7 = "pending" | "drafting" | "draft" | "needs_input" | "confirmed" | "blocked";
 export type RawPrompt = string;
@@ -536,17 +656,17 @@ export type StrategyInputTokens1 = number | null;
 export type StrategyOutputTokens1 = number | null;
 export type StrategyTotalTokens1 = number | null;
 export type StrategyEstimatedCostUsd1 = number | null;
-export type GeneratedAt9 = string;
-export type Title17 = string;
+export type GeneratedAt10 = string;
+export type Title18 = string;
 export type SessionId11 = string;
 export type Status8 = "pending" | "drafting" | "draft" | "needs_input" | "confirmed" | "blocked";
 export type StoryTitle1 = string;
 export type Subtitle = string | null;
 export type EntityName1 = string;
-export type Grain1 = string;
+export type Grain2 = string;
 export type ReportMode1 = "executive" | "operational" | "analyst";
 export type BlockId = string;
-export type Title18 = string;
+export type Title19 = string;
 export type QuestionAnswered = string;
 export type MetricKind = "raw" | "derived";
 export type MetricId1 = string | null;
@@ -666,13 +786,13 @@ export type Blocks = StoryboardBlock[];
 export type FollowUpQuestions = string[];
 export type Caveats = string[];
 export type QualityNotes1 = string[];
-export type GeneratedAt10 = string;
-export type Title19 = string;
+export type GeneratedAt11 = string;
+export type Title20 = string;
 export type SessionId12 = string;
 export type Status10 = "pending" | "drafting" | "draft" | "needs_input" | "confirmed" | "blocked";
 export type RawPrompt1 = string;
 export type EntityName2 = string;
-export type Grain2 = string;
+export type Grain3 = string;
 export type SafeFields = string[];
 export type BusinessQuestion = string;
 export type DecisionSummary1 = string | null;
@@ -713,8 +833,8 @@ export type StrategyInputTokens2 = number | null;
 export type StrategyOutputTokens2 = number | null;
 export type StrategyTotalTokens2 = number | null;
 export type StrategyEstimatedCostUsd2 = number | null;
-export type GeneratedAt11 = string;
-export type Title20 = string;
+export type GeneratedAt12 = string;
+export type Title21 = string;
 export type SessionId13 = string;
 export type RawPrompt2 = string;
 export type Audience2 = "executive" | "operator" | "analyst" | "general";
@@ -724,8 +844,8 @@ export type SuccessQuestion = string;
 export type Constraints = string[];
 export type FollowUpNeeded = boolean;
 export type RecommendedArchetypes = string[];
-export type GeneratedAt12 = string;
-export type Title21 = string;
+export type GeneratedAt13 = string;
+export type Title22 = string;
 export type SessionId14 = string;
 export type Archetype = string;
 export type AudienceMode = "executive" | "analyst";
@@ -744,7 +864,7 @@ export type FallbackReason = string | null;
 export type SectionId = string;
 export type SectionType = string;
 export type Surface = "report" | "trust";
-export type Title22 = string;
+export type Title23 = string;
 export type Objective = string;
 export type QuestionAnswered1 = string | null;
 export type WhyThisSectionExists = string | null;
@@ -805,7 +925,7 @@ export type AdvancedValidatedVisuals1 = VisualChoiceCandidate[];
 export type VisualSelectionReason = string | null;
 export type Name5 = string;
 export type MetricKey1 = string | null;
-export type Description8 = string;
+export type Description9 = string;
 export type MetricKind1 = "raw" | "derived";
 export type MetricId2 = string | null;
 export type SemanticGroup1 = string | null;
@@ -813,7 +933,14 @@ export type SourceFields2 = string[];
 export type MatchValues1 = string[];
 export type Aggregation1 = "count" | "sum" | "average" | "median" | "share";
 export type FormulaKind1 =
-  | ("datetime_diff_minutes" | "datetime_diff_hours" | "numeric_difference" | "non_null_rate" | "categorical_share")
+  | (
+      | "datetime_diff_minutes"
+      | "datetime_diff_hours"
+      | "numeric_difference"
+      | "numeric_greater_than_share"
+      | "non_null_rate"
+      | "categorical_share"
+    )
   | null;
 export type Formula = string | null;
 export type Unit2 = string | null;
@@ -822,7 +949,7 @@ export type AggregationReason = string | null;
 export type SemanticValidity = "valid" | "warn" | "invalid";
 export type SelectionConfidence1 = "low" | "medium" | "high";
 export type Metrics = MetricSpec[];
-export type Title23 = string;
+export type Title24 = string;
 export type Kind4 =
   | "kpi_card"
   | "multi_kpi_panel"
@@ -942,7 +1069,7 @@ export type RendererFamily1 = string | null;
 export type SupportsChart1 = boolean;
 export type SupportsTable1 = boolean;
 export type IsSelected = boolean;
-export type Notes2 = string[];
+export type Notes3 = string[];
 export type ContextNote = string | null;
 export type Limit = number;
 export type Visuals = VisualSpec[];
@@ -950,8 +1077,8 @@ export type Caveats2 = string[];
 export type Sections = SectionSpec[];
 export type NarrativeGoals = string[];
 export type Assumptions1 = string[];
-export type GeneratedAt13 = string;
-export type Title24 = string;
+export type GeneratedAt14 = string;
+export type Title25 = string;
 export type SessionId15 = string;
 export type ReportMode4 = "executive" | "operational" | "analyst";
 export type ExecutiveThesis = string | null;
@@ -968,7 +1095,7 @@ export type AnalystFindings = string[];
 export type DriverHypotheses = string[];
 export type NextQuestions = string[];
 export type SectionId2 = string;
-export type Title25 = string;
+export type Title26 = string;
 export type SectionType1 = string;
 export type QuestionAnswered3 = string | null;
 export type WhyThisSectionExists1 = string | null;
@@ -1002,8 +1129,8 @@ export type StrategyInputTokens3 = number | null;
 export type StrategyOutputTokens3 = number | null;
 export type StrategyTotalTokens3 = number | null;
 export type StrategyEstimatedCostUsd3 = number | null;
-export type GeneratedAt14 = string;
-export type Title26 = string;
+export type GeneratedAt15 = string;
+export type Title27 = string;
 export type SessionId16 = string;
 export type Status11 = "idle" | "running" | "blocked" | "complete";
 export type CurrentStage =
@@ -1044,13 +1171,13 @@ export type GenerationToken = string | null;
 export type RecoveryCount = number;
 export type StaleReason = string | null;
 export type WatchdogStatus = "healthy" | "lease_active" | "recovering" | "blocked";
-export type Title27 = string;
+export type Title28 = string;
 export type SessionId17 = string;
 export type Verdict = "pass" | "warn" | "fail";
 export type Score2 = number;
 export type CheckId = string;
 export type Verdict1 = "pass" | "warn" | "fail";
-export type Title28 = string;
+export type Title29 = string;
 export type Summary5 = string;
 export type Detail2 = string | null;
 export type SectionId3 = string | null;
@@ -1065,8 +1192,8 @@ export type ReviewerSummary1 = string[];
 export type OpenIssues = string[];
 export type GroundingNotes = string[];
 export type ExportBlocked = boolean;
-export type GeneratedAt15 = string;
-export type Title29 = string;
+export type GeneratedAt16 = string;
+export type Title30 = string;
 export type LauncherSelection = string | null;
 export type SelectionSource = string | null;
 export type ModuleKey = "module2" | "module3" | "module4";
@@ -1078,12 +1205,12 @@ export type OutputTokens = number;
 export type TotalTokens = number;
 export type EstimatedCostUsd = number | null;
 export type UsageAvailable = boolean;
-export type Notes3 = string[];
+export type Notes4 = string[];
 export type ActualUsageByModule = ModuleAiUsageSummary[];
 export type ActualEstimatedCost = number | null;
 export type CostNotes = string[];
-export type GeneratedAt16 = string;
-export type Title30 = string;
+export type GeneratedAt17 = string;
+export type Title31 = string;
 export type SessionId18 = string;
 export type ReportMode5 = "executive" | "operational" | "analyst";
 export type Name6 = string;
@@ -1095,7 +1222,14 @@ export type MetricKind2 = "raw" | "derived";
 export type MetricId3 = string | null;
 export type SemanticGroup2 = string | null;
 export type FormulaKind2 =
-  | ("datetime_diff_minutes" | "datetime_diff_hours" | "numeric_difference" | "non_null_rate" | "categorical_share")
+  | (
+      | "datetime_diff_minutes"
+      | "datetime_diff_hours"
+      | "numeric_difference"
+      | "numeric_greater_than_share"
+      | "non_null_rate"
+      | "categorical_share"
+    )
   | null;
 export type Formula1 = string | null;
 export type SourceFields3 = string[];
@@ -1107,7 +1241,7 @@ export type AggregationReason1 = string | null;
 export type SemanticValidity1 = "valid" | "warn" | "invalid";
 export type SelectionConfidence2 = "low" | "medium" | "high";
 export type Metrics1 = ComputedMetric[];
-export type Title31 = string;
+export type Title32 = string;
 export type Kind5 =
   | "kpi_card"
   | "multi_kpi_panel"
@@ -1184,7 +1318,7 @@ export type Rows1 = {
 }[];
 export type Visuals1 = ComputedVisualData[];
 export type SectionId5 = string;
-export type Title32 = string;
+export type Title33 = string;
 export type SectionType2 = string;
 export type QuestionAnswered5 = string | null;
 export type WhyThisSectionExists2 = string | null;
@@ -1276,7 +1410,7 @@ export type Sections2 = ComputedSectionData[];
 export type NarrativeSummary = string[];
 export type FormulaNotes = string[];
 export type Caveats4 = string[];
-export type Title33 = string;
+export type Title34 = string;
 export type SessionId19 = string;
 export type ReportMode6 = "executive" | "operational" | "analyst";
 export type Archetype1 = string | null;
@@ -1284,11 +1418,11 @@ export type TemplateVariant = string | null;
 export type TitleText = string;
 export type Subtitle1 = string | null;
 export type Kind6 = string;
-export type Title34 = string;
+export type Title35 = string;
 export type Blocks1 = RenderedBlock[];
 export type RevisionCount = number;
 export type ExportReady = boolean;
-export type Title35 = string;
+export type Title36 = string;
 export type Format = "html" | "pdf";
 export type FilePath = string;
 export type FileName = string;
@@ -1296,7 +1430,7 @@ export type MimeType = string;
 export type SizeBytes = number | null;
 export type CreatedAt2 = string;
 export type ExportArtifacts = ExportArtifact[];
-export type Title36 = string;
+export type Title37 = string;
 export type Instruction = string;
 export type Scope = "full_report" | "summary" | "title" | "caveats";
 export type Recomputed = boolean;
@@ -1387,6 +1521,7 @@ export type RequiresRegeneration1 = boolean;
 export type Choices = ReportFollowUpEditChoice[];
 export type Provider1 = string | null;
 export type Model1 = string | null;
+export type ProviderNote = string | null;
 export type InputTokens1 = number | null;
 export type OutputTokens1 = number | null;
 export type TotalTokens1 = number | null;
@@ -1396,15 +1531,15 @@ export type AppliedVia = ("storyboard_update" | "refine" | "new_question") | nul
 export type AppliedSummary = string[];
 export type CreatedAt4 = string;
 export type ReportFollowUpThread = ReportFollowUpTurn[];
-export type Title37 = string;
+export type Title38 = string;
 export type SuiteName = string;
-export type GeneratedAt17 = string;
+export type GeneratedAt18 = string;
 export type CaseId = string;
 export type Passed = boolean;
-export type Notes4 = string[];
+export type Notes5 = string[];
 export type Outcomes = EvaluationOutcome[];
 export type Summary7 = string[];
-export type Title38 = string;
+export type Title39 = string;
 export type SessionId20 = string;
 export type RawDatasetPath = string | null;
 export type CleanedDatasetPath = string | null;
@@ -1437,10 +1572,13 @@ export type SelectionSource1 = string | null;
 export type ActualUsageByModule1 = ModuleAiUsageSummary[];
 export type ActualEstimatedCost1 = number | null;
 export type CostNotes1 = string[];
+export type SemanticPackSummary1 = string[];
+export type SemanticPackValidationSummary = string[];
 
 export interface SessionSnapshot {
   session: SessionState;
   ingestion_preview?: IngestionPreview | null;
+  semantic_pack?: SemanticPack | null;
   run_state?: RunState | null;
   readiness_summary?: Module1ReadinessSummary | null;
   profile?: DatasetProfile | null;
@@ -1483,6 +1621,8 @@ export interface SessionState {
   supporting_sheets?: SupportingSheets;
   raw_upload_available?: RawUploadAvailable;
   cleaned_dataset_available?: CleanedDatasetAvailable;
+  semantic_pack_name?: SemanticPackName;
+  semantic_pack_available?: SemanticPackAvailable;
 }
 export interface IngestionPreview {
   title?: Title;
@@ -1496,6 +1636,8 @@ export interface IngestionPreview {
   profileable?: Profileable;
   blocked?: Blocked;
   notes?: Notes;
+  semantic_pack_candidate?: SemanticPackCandidate;
+  semantic_pack_summary?: SemanticPackSummary | null;
   generated_at?: GeneratedAt;
 }
 export interface WorkbookSheetOption {
@@ -1507,8 +1649,135 @@ export interface WorkbookSheetOption {
   recommended?: Recommended;
   reasons?: Reasons;
 }
-export interface RunState {
+export interface SemanticPackSummary {
+  workbook_name: WorkbookName;
+  workbook_version: WorkbookVersion;
+  subject_area_count?: SubjectAreaCount;
+  field_definition_count?: FieldDefinitionCount;
+  semantic_object_count?: SemanticObjectCount;
+  semantic_field_count?: SemanticFieldCount;
+  governed_kpi_count?: GovernedKpiCount;
+  nlq_example_count?: NlqExampleCount;
+  validation_issue_count?: ValidationIssueCount;
+  severity_counts?: SeverityCounts;
+}
+export interface SeverityCounts {
+  [k: string]: number;
+}
+export interface SemanticPack {
   title?: Title1;
+  workbook_name: WorkbookName1;
+  workbook_version: WorkbookVersion1;
+  source_path?: SourcePath;
+  cached_json_path?: CachedJsonPath;
+  workbook_notes?: WorkbookNotes;
+  subject_areas?: SubjectAreas;
+  field_definitions?: FieldDefinitions;
+  semantic_objects?: SemanticObjects;
+  semantic_fields?: SemanticFields;
+  governed_kpis?: GovernedKpis;
+  nlq_examples?: NlqExamples;
+  validation_issues?: ValidationIssues;
+  generated_at?: GeneratedAt1;
+}
+export interface WorkbookNotes {
+  [k: string]: string;
+}
+export interface SemanticPackFieldDefinition {
+  field_id: FieldId;
+  subject_area?: SubjectArea;
+  subdomain?: Subdomain;
+  canonical_entity?: CanonicalEntity;
+  canonical_field_name: CanonicalFieldName;
+  business_label: BusinessLabel;
+  business_definition: BusinessDefinition;
+  data_type?: DataType;
+  semantic_role?: SemanticRole;
+  grain?: Grain;
+  standard_mapping_family?: StandardMappingFamily;
+  common_source_modules?: CommonSourceModules;
+  join_keys?: JoinKeys;
+  default_aggregation?: DefaultAggregation;
+  reporting_group?: ReportingGroup;
+  phi_classification?: PhiClassification;
+  coverage_tier?: CoverageTier;
+  curation_priority?: CurationPriority;
+  ai_synonyms?: AiSynonyms;
+  reporting_notes?: ReportingNotes;
+}
+export interface SemanticPackSemanticObject {
+  object_id: ObjectId;
+  semantic_domain?: SemanticDomain;
+  semantic_object_name: SemanticObjectName;
+  object_type?: ObjectType;
+  business_grain?: BusinessGrain;
+  description: Description;
+  source_entities?: SourceEntities;
+  source_subject_areas?: SourceSubjectAreas;
+  conformed_dimensions?: ConformedDimensions;
+  core_date_fields?: CoreDateFields;
+  recommended_measures?: RecommendedMeasures;
+  recommended_dimensions?: RecommendedDimensions;
+  default_filters?: DefaultFilters;
+  row_level_security_key?: RowLevelSecurityKey;
+  pii_profile?: PiiProfile;
+  sample_questions?: SampleQuestions;
+  modeling_notes?: ModelingNotes;
+}
+export interface SemanticPackSemanticField {
+  semantic_field_id: SemanticFieldId;
+  semantic_object_name: SemanticObjectName1;
+  semantic_field_name: SemanticFieldName;
+  field_role?: FieldRole;
+  display_folder?: DisplayFolder;
+  business_label: BusinessLabel1;
+  source_entity?: SourceEntity;
+  source_field?: SourceField;
+  semantic_data_type?: SemanticDataType;
+  default_aggregation?: DefaultAggregation1;
+  formula_or_mapping_logic?: FormulaOrMappingLogic;
+  hidden_by_default?: HiddenByDefault;
+  pii_mask_rule?: PiiMaskRule;
+  common_synonyms?: CommonSynonyms;
+  example_question?: ExampleQuestion;
+  notes?: Notes1;
+}
+export interface GovernedKpiDefinition {
+  kpi_id: KpiId;
+  kpi_name: KpiName;
+  subject_area?: SubjectArea1;
+  semantic_object_name?: SemanticObjectName2;
+  business_definition: BusinessDefinition1;
+  calculation_logic: CalculationLogic;
+  numerator_definition?: NumeratorDefinition;
+  denominator_definition?: DenominatorDefinition;
+  default_time_grain?: DefaultTimeGrain;
+  recommended_dimensions?: RecommendedDimensions1;
+  common_filters?: CommonFilters;
+  data_quality_dependencies?: DataQualityDependencies;
+  caution_notes?: CautionNotes;
+  example_nlq?: ExampleNlq;
+}
+export interface SemanticPackNlqExample {
+  prompt_id: PromptId;
+  persona?: Persona;
+  subject_area?: SubjectArea2;
+  natural_language_question: NaturalLanguageQuestion;
+  likely_semantic_objects?: LikelySemanticObjects;
+  likely_kpis_or_fields?: LikelyKpisOrFields;
+  suggested_filters?: SuggestedFilters;
+  output_shape?: OutputShape;
+  ambiguity_notes?: AmbiguityNotes;
+}
+export interface SemanticPackValidationIssue {
+  code: Code;
+  severity?: Severity;
+  message: Message;
+  sheet?: Sheet;
+  record_id?: RecordId;
+}
+export interface RunState {
+  title?: Title2;
   session_id: SessionId1;
   module?: Module;
   status?: Status;
@@ -1521,7 +1790,7 @@ export interface RunState {
   last_error?: LastError;
   retry_hint?: RetryHint;
   detail?: Detail;
-  generated_at?: GeneratedAt1;
+  generated_at?: GeneratedAt2;
 }
 export interface Module1ReadinessSummary {
   dataset_name?: DatasetName1;
@@ -1536,7 +1805,7 @@ export interface Module1ReadinessSummary {
   promising_signals?: PromisingSignals;
 }
 export interface DatasetProfile {
-  title?: Title2;
+  title?: Title3;
   session_id: SessionId2;
   dataset_name: DatasetName2;
   preferred_domain?: PreferredDomain1;
@@ -1575,13 +1844,13 @@ export interface DatasetProfile {
   clarification_needed?: ClarificationNeeded;
   clarification_questions?: ClarificationQuestions;
   operator_brief?: OperatorBrief;
-  generated_at?: GeneratedAt2;
+  generated_at?: GeneratedAt3;
 }
 export interface FieldProfile {
   name: Name1;
   normalized_name: NormalizedName;
   detected_type: DetectedType;
-  semantic_role?: SemanticRole;
+  semantic_role?: SemanticRole1;
   selected_working_type?: SelectedWorkingType;
   null_count?: NullCount;
   blank_count?: BlankCount;
@@ -1630,12 +1899,12 @@ export interface DateRangeStats {
   coverage_ratio?: CoverageRatio;
 }
 export interface DataIssue {
-  code: Code;
-  title: Title3;
-  description: Description;
+  code: Code1;
+  title: Title4;
+  description: Description1;
   field_name?: FieldName;
   affected_fields?: AffectedFields;
-  severity?: Severity;
+  severity?: Severity1;
   confidence?: Confidence2;
   evidence?: Evidence3;
   recommended_next_action?: RecommendedNextAction;
@@ -1660,6 +1929,8 @@ export interface IngestionAudit {
   detected_table_shape?: DetectedTableShape;
   row_count?: RowCount3;
   column_count?: ColumnCount3;
+  semantic_pack_candidate?: SemanticPackCandidate1;
+  semantic_pack_summary?: SemanticPackSummary | null;
 }
 export interface DatasetSummary {
   candidate_measures?: CandidateMeasures1;
@@ -1736,7 +2007,7 @@ export interface RepairAction {
   kind: Kind;
   category?: Category;
   target_field?: TargetField;
-  description: Description1;
+  description: Description2;
   rationale: Rationale;
   confidence?: Confidence7;
   requires_review?: RequiresReview;
@@ -1785,7 +2056,7 @@ export interface ConfidenceSummary {
   unresolved_ambiguities?: UnresolvedAmbiguities;
 }
 export interface DataQualityRepairPlan {
-  title?: Title4;
+  title?: Title5;
   session_id: SessionId3;
   dataset_name: DatasetName3;
   quality_score_before: QualityScoreBefore;
@@ -1807,15 +2078,15 @@ export interface DataQualityRepairPlan {
   actions?: Actions;
   warnings?: Warnings1;
   low_confidence_notes?: LowConfidenceNotes;
-  generated_at?: GeneratedAt3;
+  generated_at?: GeneratedAt4;
 }
 export interface RepairStrategyTheme {
-  title: Title5;
+  title: Title6;
   summary: Summary;
   action_ids?: ActionIds;
 }
 export interface CleanedDatasetVersion {
-  title?: Title6;
+  title?: Title7;
   session_id: SessionId4;
   version_id: VersionId;
   source_upload_name: SourceUploadName;
@@ -1831,13 +2102,13 @@ export interface CleanedDatasetVersion {
   created_at?: CreatedAt1;
 }
 export interface TransformationLogEntry {
-  title?: Title7;
+  title?: Title8;
   timestamp?: Timestamp;
   action_id: ActionId1;
   kind: Kind1;
   category?: Category1;
   field_name?: FieldName2;
-  description: Description2;
+  description: Description3;
   applied: Applied;
   approved?: Approved;
   status?: Status3;
@@ -1858,7 +2129,7 @@ export interface TransformationLogEntry {
   approved_by?: ApprovedBy;
 }
 export interface RepairExecutionReceipt {
-  title?: Title8;
+  title?: Title9;
   session_id: SessionId5;
   total_rows?: TotalRows;
   approved_action_ids?: ApprovedActionIds;
@@ -1867,14 +2138,14 @@ export interface RepairExecutionReceipt {
   skipped_action_ids?: SkippedActionIds;
   summary?: Summary2;
   entries?: Entries;
-  generated_at?: GeneratedAt4;
+  generated_at?: GeneratedAt5;
 }
 export interface RepairExecutionReceiptEntry {
   action_id: ActionId2;
   kind: Kind2;
   category?: Category2;
   field_name?: FieldName3;
-  description: Description3;
+  description: Description4;
   approved?: Approved1;
   status?: Status4;
   before_examples?: BeforeExamples;
@@ -1895,7 +2166,7 @@ export interface RepairExecutionReceiptEntry {
   modeling_status?: ModelingStatus1;
 }
 export interface WorkingLayerSummary {
-  title?: Title9;
+  title?: Title10;
   session_id: SessionId6;
   dataset_name: DatasetName4;
   cleaned_dataset_version_id?: CleanedDatasetVersionId;
@@ -1908,7 +2179,7 @@ export interface WorkingLayerSummary {
   restricted_fields?: RestrictedFields1;
   fields?: Fields1;
   summary?: Summary3;
-  generated_at?: GeneratedAt5;
+  generated_at?: GeneratedAt6;
 }
 export interface SchemaDiffEntry {
   field_name: FieldName4;
@@ -1919,7 +2190,7 @@ export interface SchemaDiffEntry {
 }
 export interface WorkingFieldSummary {
   name: Name2;
-  source_field?: SourceField;
+  source_field?: SourceField1;
   working_type: WorkingType;
   safe_for_modeling?: SafeForModeling;
   protected?: Protected1;
@@ -1927,12 +2198,12 @@ export interface WorkingFieldSummary {
   classification?: Classification;
   usability_decision?: UsabilityDecision;
   role_hint?: RoleHint;
-  notes?: Notes1;
+  notes?: Notes2;
   classification_reason?: ClassificationReason;
   downstream_note?: DownstreamNote;
 }
 export interface WorkingLayerPreview {
-  title?: Title10;
+  title?: Title11;
   session_id: SessionId7;
   cleaned_dataset_version_id?: CleanedDatasetVersionId1;
   row_count?: RowCount6;
@@ -1951,7 +2222,7 @@ export interface WorkingLayerPreview {
   field_filters?: FieldFilters;
   deferred_action_ids?: DeferredActionIds1;
   deferred_summary?: DeferredSummary;
-  generated_at?: GeneratedAt6;
+  generated_at?: GeneratedAt7;
 }
 export interface WorkingLayerPreviewRow {
   row_index: RowIndex;
@@ -1981,28 +2252,28 @@ export interface Module2RepairSummary {
   check_taxonomy?: CheckTaxonomy;
 }
 export interface ResidualRiskSummary {
-  title?: Title11;
+  title?: Title12;
   session_id: SessionId8;
   status?: Status5;
   summary?: Summary4;
   items?: Items;
-  generated_at?: GeneratedAt7;
+  generated_at?: GeneratedAt8;
 }
 export interface ResidualRiskItem {
-  code: Code1;
-  severity?: Severity1;
-  title: Title12;
-  description: Description4;
+  code: Code2;
+  severity?: Severity2;
+  title: Title13;
+  description: Description5;
   affected_fields?: AffectedFields1;
   why_it_matters?: WhyItMatters1;
   next_review_surface?: NextReviewSurface;
 }
 export interface SemanticModel {
-  title?: Title13;
+  title?: Title14;
   session_id: SessionId9;
   dataset_name: DatasetName5;
   entity_name: EntityName;
-  grain: Grain;
+  grain: Grain1;
   dimensions?: Dimensions;
   measures?: Measures;
   time_fields?: TimeFields;
@@ -2011,15 +2282,19 @@ export interface SemanticModel {
   concept_aliases?: ConceptAliases;
   benchmark_policies?: BenchmarkPolicies;
   supportability_notes?: SupportabilityNotes;
+  semantic_pack_name?: SemanticPackName1;
+  semantic_pack_applied?: SemanticPackApplied;
+  semantic_pack_match_count?: SemanticPackMatchCount;
+  semantic_pack_objects?: SemanticPackObjects;
   assumptions?: Assumptions;
   warnings?: Warnings2;
-  generated_at?: GeneratedAt8;
+  generated_at?: GeneratedAt9;
 }
 export interface SemanticField {
   name: Name3;
   business_name: BusinessName;
   role: Role3;
-  description: Description5;
+  description: Description6;
   aliases?: Aliases;
   confidence?: Confidence8;
   time_grain?: TimeGrain;
@@ -2029,19 +2304,24 @@ export interface SemanticField {
   preferred_aggregation?: PreferredAggregation;
   metric_eligibility?: MetricEligibility;
   distribution_only?: DistributionOnly;
+  governed_field_id?: GovernedFieldId;
+  governed_object_name?: GovernedObjectName;
+  phi_classification?: PhiClassification1;
+  coverage_tier?: CoverageTier1;
+  curation_priority?: CurationPriority1;
 }
 export interface KPIRegistryCandidate {
-  title?: Title14;
+  title?: Title15;
   name: Name4;
-  description: Description6;
+  description: Description7;
   formula_hint: FormulaHint;
   source_fields?: SourceFields;
   confidence?: Confidence9;
 }
 export interface DerivedMetricDefinition {
   metric_id: MetricId;
-  title: Title15;
-  description: Description7;
+  title: Title16;
+  description: Description8;
   formula_kind: FormulaKind;
   formula_hint: FormulaHint1;
   source_fields?: SourceFields1;
@@ -2054,7 +2334,7 @@ export interface DerivedMetricDefinition {
   unit?: Unit;
   aggregation?: Aggregation;
   time_field?: TimeField;
-  ambiguity_notes?: AmbiguityNotes;
+  ambiguity_notes?: AmbiguityNotes1;
   exclusion_rules?: ExclusionRules;
 }
 export interface SourceFieldMap {
@@ -2069,10 +2349,13 @@ export interface SemanticBenchmarkPolicy {
   benchmark_family: BenchmarkFamily;
   status?: Status6;
   target_hint?: TargetHint;
+  target_value?: TargetValue;
+  lower_bound_value?: LowerBoundValue;
+  upper_bound_value?: UpperBoundValue;
   rationale: Rationale1;
 }
 export interface ReportIntent {
-  title?: Title16;
+  title?: Title17;
   session_id: SessionId10;
   status?: Status7;
   raw_prompt?: RawPrompt;
@@ -2104,7 +2387,7 @@ export interface ReportIntent {
   strategy_output_tokens?: StrategyOutputTokens1;
   strategy_total_tokens?: StrategyTotalTokens1;
   strategy_estimated_cost_usd?: StrategyEstimatedCostUsd1;
-  generated_at?: GeneratedAt9;
+  generated_at?: GeneratedAt10;
 }
 export interface SuggestedReportQuestion {
   question: Question;
@@ -2126,24 +2409,24 @@ export interface SuggestedReportQuestion {
   default_report_mode?: DefaultReportMode;
 }
 export interface ReportStoryboard {
-  title?: Title17;
+  title?: Title18;
   session_id: SessionId11;
   status?: Status8;
   story_title: StoryTitle1;
   subtitle?: Subtitle;
   entity_name: EntityName1;
-  grain: Grain1;
+  grain: Grain2;
   report_mode?: ReportMode1;
   blocks?: Blocks;
   follow_up_questions?: FollowUpQuestions;
   follow_up_answers?: FollowUpAnswers;
   caveats?: Caveats;
   quality_notes?: QualityNotes1;
-  generated_at?: GeneratedAt10;
+  generated_at?: GeneratedAt11;
 }
 export interface StoryboardBlock {
   block_id: BlockId;
-  title: Title18;
+  title: Title19;
   question_answered: QuestionAnswered;
   metric_kind?: MetricKind;
   metric_id?: MetricId1;
@@ -2184,12 +2467,12 @@ export interface FollowUpAnswers {
   [k: string]: string;
 }
 export interface ReportContract {
-  title?: Title19;
+  title?: Title20;
   session_id: SessionId12;
   status?: Status10;
   raw_prompt?: RawPrompt1;
   entity_name: EntityName2;
-  grain: Grain2;
+  grain: Grain3;
   safe_fields?: SafeFields;
   business_question: BusinessQuestion;
   decision_summary?: DecisionSummary1;
@@ -2231,13 +2514,13 @@ export interface ReportContract {
   strategy_output_tokens?: StrategyOutputTokens2;
   strategy_total_tokens?: StrategyTotalTokens2;
   strategy_estimated_cost_usd?: StrategyEstimatedCostUsd2;
-  generated_at?: GeneratedAt11;
+  generated_at?: GeneratedAt12;
 }
 export interface FollowUpAnswers1 {
   [k: string]: string;
 }
 export interface IntentBrief {
-  title?: Title20;
+  title?: Title21;
   session_id: SessionId13;
   raw_prompt: RawPrompt2;
   audience?: Audience2;
@@ -2247,10 +2530,10 @@ export interface IntentBrief {
   constraints?: Constraints;
   follow_up_needed?: FollowUpNeeded;
   recommended_archetypes?: RecommendedArchetypes;
-  generated_at?: GeneratedAt12;
+  generated_at?: GeneratedAt13;
 }
 export interface ReportPlan {
-  title?: Title21;
+  title?: Title22;
   session_id: SessionId14;
   archetype: Archetype;
   audience_mode?: AudienceMode;
@@ -2269,13 +2552,13 @@ export interface ReportPlan {
   sections?: Sections;
   narrative_goals?: NarrativeGoals;
   assumptions?: Assumptions1;
-  generated_at?: GeneratedAt13;
+  generated_at?: GeneratedAt14;
 }
 export interface SectionSpec {
   section_id: SectionId;
   section_type?: SectionType;
   surface?: Surface;
-  title: Title22;
+  title: Title23;
   objective: Objective;
   question_answered?: QuestionAnswered1;
   why_this_section_exists?: WhyThisSectionExists;
@@ -2296,7 +2579,7 @@ export interface SectionSpec {
 export interface MetricSpec {
   name: Name5;
   metric_key?: MetricKey1;
-  description: Description8;
+  description: Description9;
   metric_kind?: MetricKind1;
   metric_id?: MetricId2;
   semantic_group?: SemanticGroup1;
@@ -2316,7 +2599,7 @@ export interface SourceFieldMap1 {
   [k: string]: string;
 }
 export interface VisualSpec {
-  title: Title23;
+  title: Title24;
   kind: Kind4;
   section_id?: SectionId1;
   question_answered?: QuestionAnswered2;
@@ -2349,12 +2632,12 @@ export interface VisualSpec {
   supports_chart?: SupportsChart1;
   supports_table?: SupportsTable1;
   is_selected?: IsSelected;
-  notes?: Notes2;
+  notes?: Notes3;
   context_note?: ContextNote;
   limit?: Limit;
 }
 export interface ReportBrief {
-  title?: Title24;
+  title?: Title25;
   session_id: SessionId15;
   report_mode?: ReportMode4;
   executive_thesis?: ExecutiveThesis;
@@ -2386,11 +2669,11 @@ export interface ReportBrief {
   strategy_output_tokens?: StrategyOutputTokens3;
   strategy_total_tokens?: StrategyTotalTokens3;
   strategy_estimated_cost_usd?: StrategyEstimatedCostUsd3;
-  generated_at?: GeneratedAt14;
+  generated_at?: GeneratedAt15;
 }
 export interface ReportBriefSection {
   section_id: SectionId2;
-  title: Title25;
+  title: Title26;
   section_type?: SectionType1;
   question_answered?: QuestionAnswered3;
   why_this_section_exists?: WhyThisSectionExists1;
@@ -2410,7 +2693,7 @@ export interface ReportBriefSection {
   quality_notes?: QualityNotes3;
 }
 export interface ReportGenerationRun {
-  title?: Title26;
+  title?: Title27;
   session_id: SessionId16;
   status?: Status11;
   current_stage?: CurrentStage;
@@ -2440,7 +2723,7 @@ export interface ReportGenerationRun {
   watchdog_status?: WatchdogStatus;
 }
 export interface ReportQualityCheck {
-  title?: Title27;
+  title?: Title28;
   session_id: SessionId17;
   verdict?: Verdict;
   score?: Score2;
@@ -2452,12 +2735,12 @@ export interface ReportQualityCheck {
   open_issues?: OpenIssues;
   grounding_notes?: GroundingNotes;
   export_blocked?: ExportBlocked;
-  generated_at?: GeneratedAt15;
+  generated_at?: GeneratedAt16;
 }
 export interface ReportQualityCheckItem {
   check_id: CheckId;
   verdict?: Verdict1;
-  title: Title28;
+  title: Title29;
   summary: Summary5;
   detail?: Detail2;
   section_id?: SectionId3;
@@ -2466,7 +2749,7 @@ export interface ReportQualityCheckItem {
   fix_scope?: FixScope;
 }
 export interface AiRuntimeMetadata {
-  title?: Title29;
+  title?: Title30;
   launcher_selection?: LauncherSelection;
   selection_source?: SelectionSource;
   desired_module_provider_map?: DesiredModuleProviderMap;
@@ -2474,11 +2757,12 @@ export interface AiRuntimeMetadata {
   module_provider_map?: ModuleProviderMap;
   module_model_map?: ModuleModelMap;
   module_fallback_reason_map?: ModuleFallbackReasonMap;
+  module_fallback_confirmed_map?: ModuleFallbackConfirmedMap;
   module_retry_hint_map?: ModuleRetryHintMap;
   actual_usage_by_module?: ActualUsageByModule;
   actual_estimated_cost?: ActualEstimatedCost;
   cost_notes?: CostNotes;
-  generated_at?: GeneratedAt16;
+  generated_at?: GeneratedAt17;
 }
 export interface DesiredModuleProviderMap {
   [k: string]: string;
@@ -2495,6 +2779,9 @@ export interface ModuleModelMap {
 export interface ModuleFallbackReasonMap {
   [k: string]: string;
 }
+export interface ModuleFallbackConfirmedMap {
+  [k: string]: boolean;
+}
 export interface ModuleRetryHintMap {
   [k: string]: string;
 }
@@ -2508,10 +2795,10 @@ export interface ModuleAiUsageSummary {
   total_tokens?: TotalTokens;
   estimated_cost_usd?: EstimatedCostUsd;
   usage_available?: UsageAvailable;
-  notes?: Notes3;
+  notes?: Notes4;
 }
 export interface ComputedReportData {
-  title?: Title30;
+  title?: Title31;
   session_id: SessionId18;
   report_mode?: ReportMode5;
   metrics?: Metrics1;
@@ -2542,7 +2829,7 @@ export interface ComputedMetric {
   selection_confidence?: SelectionConfidence2;
 }
 export interface ComputedVisualData {
-  title: Title31;
+  title: Title32;
   kind: Kind5;
   section_id?: SectionId4;
   question_answered?: QuestionAnswered4;
@@ -2576,7 +2863,7 @@ export interface ComputedVisualData {
 }
 export interface ComputedSectionData {
   section_id: SectionId5;
-  title: Title32;
+  title: Title33;
   section_type?: SectionType2;
   question_answered?: QuestionAnswered5;
   why_this_section_exists?: WhyThisSectionExists2;
@@ -2612,7 +2899,7 @@ export interface SectionActionCapabilities {
   capability_notes?: CapabilityNotes;
 }
 export interface RenderedReport {
-  title?: Title33;
+  title?: Title34;
   session_id: SessionId19;
   report_mode?: ReportMode6;
   archetype?: Archetype1;
@@ -2626,14 +2913,14 @@ export interface RenderedReport {
 }
 export interface RenderedBlock {
   kind: Kind6;
-  title: Title34;
+  title: Title35;
   body?: Body;
 }
 export interface Body {
   [k: string]: any;
 }
 export interface ExportArtifact {
-  title?: Title35;
+  title?: Title36;
   format: Format;
   file_path: FilePath;
   file_name: FileName;
@@ -2642,7 +2929,7 @@ export interface ExportArtifact {
   created_at?: CreatedAt2;
 }
 export interface RefinementRecord {
-  title?: Title36;
+  title?: Title37;
   instruction: Instruction;
   scope?: Scope;
   recomputed?: Recomputed;
@@ -2669,6 +2956,7 @@ export interface ReportFollowUpTurn {
   edit_proposal?: ReportFollowUpEditProposal | null;
   provider?: Provider1;
   model?: Model1;
+  provider_note?: ProviderNote;
   input_tokens?: InputTokens1;
   output_tokens?: OutputTokens1;
   total_tokens?: TotalTokens1;
@@ -2728,19 +3016,19 @@ export interface Payload1 {
   [k: string]: any;
 }
 export interface EvaluationResults {
-  title?: Title37;
+  title?: Title38;
   suite_name: SuiteName;
-  generated_at?: GeneratedAt17;
+  generated_at?: GeneratedAt18;
   outcomes?: Outcomes;
   summary?: Summary7;
 }
 export interface EvaluationOutcome {
   case_id: CaseId;
   passed: Passed;
-  notes?: Notes4;
+  notes?: Notes5;
 }
 export interface AuditMethodologySummary {
-  title?: Title38;
+  title?: Title39;
   session_id: SessionId20;
   raw_dataset_path?: RawDatasetPath;
   cleaned_dataset_path?: CleanedDatasetPath;
@@ -2775,10 +3063,13 @@ export interface AuditMethodologySummary {
   module_provider_map?: ModuleProviderMap1;
   module_model_map?: ModuleModelMap1;
   module_fallback_reason_map?: ModuleFallbackReasonMap1;
+  module_fallback_confirmed_map?: ModuleFallbackConfirmedMap1;
   module_retry_hint_map?: ModuleRetryHintMap1;
   actual_usage_by_module?: ActualUsageByModule1;
   actual_estimated_cost?: ActualEstimatedCost1;
   cost_notes?: CostNotes1;
+  semantic_pack_summary?: SemanticPackSummary1;
+  semantic_pack_validation_summary?: SemanticPackValidationSummary;
 }
 export interface DesiredModuleProviderMap1 {
   [k: string]: string;
@@ -2794,6 +3085,9 @@ export interface ModuleModelMap1 {
 }
 export interface ModuleFallbackReasonMap1 {
   [k: string]: string;
+}
+export interface ModuleFallbackConfirmedMap1 {
+  [k: string]: boolean;
 }
 export interface ModuleRetryHintMap1 {
   [k: string]: string;

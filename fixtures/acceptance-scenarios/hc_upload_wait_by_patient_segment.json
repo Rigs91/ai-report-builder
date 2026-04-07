@@ -15,6 +15,13 @@
     "expected_domain": "healthcare",
     "expected_entity": "healthcare_encounter",
     "expected_lead_metric_ids": ["avg_time_to_provider"],
+    "forbidden_primary_metric_ids": [
+      "ed_length_of_stay",
+      "left_without_being_seen_rate",
+      "record_count",
+      "bal_amt",
+      "total_charges"
+    ],
     "allow_record_count_primary": false,
     "allowed_primary_visual_kinds": [
       "bar_chart",
@@ -22,10 +29,16 @@
       "grouped_bar_chart",
       "dot_plot",
       "lollipop_chart",
-      "line_chart",
       "box_plot"
     ],
     "requires_chart_capable_primary": true,
-    "expected_section_terms": ["wait", "time to provider", "patient segment"]
+    "expected_section_terms": ["wait", "time to provider", "patient segment"],
+    "expected_section_term_match_min": 2,
+    "visible_suggestion_focus_terms": ["wait", "provider"],
+    "required_topic_terms_all": ["wait", "provider", "patient"],
+    "require_module3_suggestions_min": 3,
+    "require_question_opportunities_min": 4,
+    "require_runtime_metadata": true,
+    "fail_on_narrative_warn": true
   }
 }

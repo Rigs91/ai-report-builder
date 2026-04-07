@@ -24,6 +24,7 @@ import type {
   Module1ReadinessSummary,
   ModuleIssue,
   RunState,
+  SessionSnapshot,
 } from "@/lib/types";
 
 import { Badge } from "./ui/badge";
@@ -46,9 +47,13 @@ export interface UploadStepProps {
   preferredDomain?: string;
   selectedSheet?: string | null;
   supportingSheets?: string[];
+  semanticPack?: SessionSnapshot["semantic_pack"] | null;
+  semanticPackName?: string | null;
   demoDatasets: DemoDatasetInfo[];
   isLoadingDemo: boolean;
+  isUploadingSemanticPack?: boolean;
   onFileSelected: (file: File) => Promise<void>;
+  onSemanticPackSelected?: (file: File) => Promise<void>;
   onLoadDemo: (datasetId: string) => Promise<void>;
   onUpdateAnalysisContext?: (payload: { preferredDomain?: string; selectedSheet?: string | null }) => Promise<void>;
   onRetryProfile?: () => Promise<void>;
@@ -63,6 +68,7 @@ const PROFILE_PAGES: Array<{ id: ProfilePage; label: string }> = [
 ];
 
 const DATASET_INPUT_ID = "module1-dataset-input";
+const SEMANTIC_PACK_INPUT_ID = "module1-semantic-pack-input";
 
 const DOMAIN_CHOICES: Array<{
   id: string;
@@ -102,9 +108,13 @@ export function UploadStep({
   preferredDomain = "auto",
   selectedSheet,
   supportingSheets = [],
+  semanticPack,
+  semanticPackName,
   demoDatasets,
   isLoadingDemo,
+  isUploadingSemanticPack = false,
   onFileSelected,
+  onSemanticPackSelected,
   onLoadDemo,
   onUpdateAnalysisContext,
   onRetryProfile,
@@ -118,7 +128,7 @@ export function UploadStep({
   const deferredFindings = useDeferredValue(profile?.quality_findings ?? profile?.issues ?? []);
   const pageIndex = PROFILE_PAGES.findIndex((item) => item.id === page);
   const readinessStatus = profile?.readiness_decision?.status ?? "needs_review";
-  const canContinue = Boolean(profile && readinessStatus !== "blocked" && onContinue);
+  const canContinue = Boolean(profile && readinessStatus !== "blocked" && onContinue && !isUploadingSemanticPack);
   const domainLabels = profile?.domain_hypothesis_labels ?? [];
   const availableSheets = profile?.ingestion_audit?.available_sheets ?? ingestionPreview?.available_sheets ?? [];
   const effectiveSupportingSheets =
@@ -127,6 +137,8 @@ export function UploadStep({
   const suggestedSheetName =
     profile?.ingestion_audit?.suggested_data_sheet ?? ingestionPreview?.suggested_data_sheet ?? selectedSheetName ?? "Not available yet";
   const hasProfileError = moduleIssue?.scope === "upload" && moduleIssue.kind === "profile_failed";
+  const semanticWorkbookName = semanticPackName ?? semanticPack?.workbook_name ?? null;
+  const uploadControlsDisabled = isBusy || isLoadingDemo || isUploadingSemanticPack;
 
   function demoButtonLabel(demo: DemoDatasetInfo) {
     if (demo.dataset_id === "messy_healthcare_utilization") {
@@ -145,6 +157,16 @@ export function UploadStep({
     }
 
     await onFileSelected(file);
+    event.target.value = "";
+  }
+
+  async function handleSemanticPackChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || !onSemanticPackSelected) {
+      return;
+    }
+
+    await onSemanticPackSelected(file);
     event.target.value = "";
   }
 
@@ -194,21 +216,44 @@ export function UploadStep({
             </p>
           </div>
         </div>
-        <label
-          htmlFor={DATASET_INPUT_ID}
-          className="inline-flex cursor-pointer items-center justify-center rounded-full bg-accent px-5 py-3 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(30,106,100,0.24)] transition hover:bg-[#185952]"
-        >
-          {isBusy ? "Profiling dataset..." : "Choose dataset"}
-        </label>
+        <div className="flex flex-wrap gap-3">
+          <label
+            htmlFor={DATASET_INPUT_ID}
+            className="inline-flex cursor-pointer items-center justify-center rounded-full bg-accent px-5 py-3 text-sm font-semibold text-white shadow-[0_12px_28px_rgba(30,106,100,0.24)] transition hover:bg-[#185952]"
+          >
+            {isBusy ? "Profiling dataset..." : uploadName ? "Replace dataset" : "Choose dataset"}
+          </label>
+          <label
+            htmlFor={SEMANTIC_PACK_INPUT_ID}
+            className="inline-flex cursor-pointer items-center justify-center rounded-full border border-line-strong bg-white px-5 py-3 text-sm font-semibold text-foreground transition hover:border-accent hover:text-accent"
+          >
+            {isUploadingSemanticPack
+              ? "Attaching semantic workbook..."
+              : semanticWorkbookName
+                ? "Replace semantic workbook"
+                : "Attach semantic workbook"}
+          </label>
+        </div>
       </div>
 
       <input
         id={DATASET_INPUT_ID}
         type="file"
         accept=".csv,.xlsx"
+        aria-label="Choose dataset"
         className="sr-only"
         onChange={handleFileChange}
-        disabled={isBusy || isLoadingDemo}
+        disabled={uploadControlsDisabled}
+      />
+
+      <input
+        id={SEMANTIC_PACK_INPUT_ID}
+        type="file"
+        accept=".xlsx,.xlsm,.xls"
+        aria-label="Attach semantic workbook"
+        className="sr-only"
+        onChange={handleSemanticPackChange}
+        disabled={uploadControlsDisabled || !onSemanticPackSelected}
       />
 
       <div className="rounded-[24px] border border-line bg-white/55 p-4">
@@ -256,7 +301,7 @@ export function UploadStep({
                   <button
                     key={choice.id}
                     type="button"
-                    disabled={isBusy || isLoadingDemo}
+                    disabled={uploadControlsDisabled}
                     onClick={() => void onUpdateAnalysisContext?.({ preferredDomain: choice.id })}
                     className={`rounded-[22px] border p-4 text-left transition ${
                       active
@@ -328,7 +373,7 @@ export function UploadStep({
                       <button
                         key={sheet.name}
                         type="button"
-                        disabled={isBusy || isLoadingDemo}
+                        disabled={uploadControlsDisabled}
                         onClick={() => void onUpdateAnalysisContext?.({ selectedSheet: sheet.name })}
                         className={`rounded-full border px-4 py-2 text-sm font-semibold transition ${
                           active
@@ -401,7 +446,7 @@ export function UploadStep({
             </div>
             <div className="flex flex-wrap gap-2">
               {onRetryProfile ? (
-                <Button data-testid="retry-profile" disabled={isBusy || isLoadingDemo} onClick={() => void onRetryProfile()}>
+                <Button data-testid="retry-profile" disabled={uploadControlsDisabled} onClick={() => void onRetryProfile()}>
                   {moduleIssue?.retry_label ?? "Retry profile"}
                 </Button>
               ) : null}
@@ -421,7 +466,7 @@ export function UploadStep({
                       <button
                         key={sheet.name}
                         type="button"
-                        disabled={isBusy || isLoadingDemo}
+                        disabled={uploadControlsDisabled}
                         onClick={() => void onUpdateAnalysisContext?.({ selectedSheet: sheet.name })}
                         className={`rounded-full border px-4 py-2 text-sm font-semibold transition ${
                           active
@@ -490,6 +535,12 @@ export function UploadStep({
         </div>
       </div>
 
+      <SemanticWorkbookStatusCard
+        semanticPack={semanticPack}
+        semanticPackName={semanticWorkbookName}
+        isUploadingSemanticPack={isUploadingSemanticPack}
+      />
+
       <details className="rounded-[24px] border border-line bg-white/55 p-4">
         <summary className="cursor-pointer list-none">
           <div className="flex items-center justify-between gap-3">
@@ -527,7 +578,7 @@ export function UploadStep({
                   <Button
                     data-testid={`load-demo-${demo.dataset_id}`}
                     variant="secondary"
-                    disabled={isBusy || isLoadingDemo}
+                    disabled={uploadControlsDisabled}
                     onClick={() => void onLoadDemo(demo.dataset_id)}
                   >
                     {isLoadingDemo ? "Loading demo..." : demoButtonLabel(demo)}
@@ -634,6 +685,72 @@ function GlossaryCard({ title, copy }: { title: string; copy: string }) {
     <div className="rounded-[18px] border border-line bg-white/80 px-4 py-3">
       <p className="text-sm font-semibold text-foreground">{title}</p>
       <p className="mt-2 text-sm leading-6 text-muted">{copy}</p>
+    </div>
+  );
+}
+
+export function SemanticWorkbookStatusCard({
+  semanticPack,
+  semanticPackName,
+  isUploadingSemanticPack = false,
+}: {
+  semanticPack?: SessionSnapshot["semantic_pack"] | null;
+  semanticPackName?: string | null;
+  isUploadingSemanticPack?: boolean;
+}) {
+  const workbookName = semanticPackName ?? semanticPack?.workbook_name ?? null;
+  const summaryItems = semanticPack
+    ? [
+        `${semanticPack.subject_areas?.length ?? 0} subject areas`,
+        `${semanticPack.field_definitions?.length ?? 0} field definitions`,
+        `${semanticPack.semantic_objects?.length ?? 0} semantic objects`,
+        `${semanticPack.governed_kpis?.length ?? 0} governed KPIs`,
+        `${semanticPack.nlq_examples?.length ?? 0} NLQ examples`,
+      ]
+    : [];
+  const validationIssueCount = semanticPack?.validation_issues?.length ?? 0;
+
+  return (
+    <div className="rounded-[24px] border border-line bg-white/55 p-4">
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+            <ShieldCheck className="h-4 w-4 text-accent" />
+            Semantic workbook
+          </div>
+          <p className="text-sm text-muted">
+            {workbookName
+              ? `${workbookName} is attached as optional semantic grounding for field meaning, governed KPIs, PHI policy, and example questions.`
+              : "Attach an optional semantic workbook to ground business labels, governed KPIs, PHI policy, and Module 3 question interpretation without replacing the dataset."}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Badge tone={workbookName ? "accent" : "neutral"}>{workbookName ? "Attached" : "Optional"}</Badge>
+          {semanticPack?.workbook_version ? <Badge tone="neutral">Version: {semanticPack.workbook_version}</Badge> : null}
+          {validationIssueCount > 0 ? (
+            <Badge tone="warning">{validationIssueCount} validation issue{validationIssueCount === 1 ? "" : "s"}</Badge>
+          ) : workbookName ? (
+            <Badge tone="accent">Validation clean</Badge>
+          ) : null}
+          {isUploadingSemanticPack ? <Badge tone="neutral">Uploading</Badge> : null}
+        </div>
+      </div>
+      {summaryItems.length > 0 ? (
+        <div className="mt-4 flex flex-wrap gap-2">
+          {summaryItems.map((item) => (
+            <Badge key={item} tone="neutral">
+              {item}
+            </Badge>
+          ))}
+        </div>
+      ) : null}
+      {validationIssueCount > 0 ? (
+        <div className="mt-4 rounded-[18px] border border-warning/30 bg-warning-soft/30 px-4 py-3 text-sm leading-6 text-muted">
+          {(semanticPack?.validation_issues ?? []).slice(0, 3).map((issue) => (
+            <p key={`${issue.code}-${issue.record_id ?? issue.message}`}>{issue.message}</p>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 }

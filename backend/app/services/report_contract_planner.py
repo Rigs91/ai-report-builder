@@ -9,21 +9,32 @@ from typing import Protocol, runtime_checkable
 from uuid import uuid4
 
 import httpx
-from pydantic import Field
+from pydantic import Field, ValidationError
 
 from app.services import provider_runtime, report_visual_registry
-from app.services.ai_runtime import estimate_openai_cost_usd, extract_openai_usage
+from app.services.ai_runtime import (
+    estimate_openai_cost_usd,
+    extract_openai_usage,
+    launcher_module_is_locked_to_ollama,
+    local_ollama_model_for_module,
+    ollama_keep_alive,
+    resolved_acceptance_seed,
+)
 from app.models.contracts import (
     AnalysisType,
     ConfidenceLevel,
     DerivedMetricDefinition,
+    GovernedKpiDefinition,
     KPIRegistryCandidate,
     MetricKind,
     ReportAudience,
     ReportContract,
+    ReportFilterSelection,
     ReportIntent,
     ReportMode,
     ReportStoryboard,
+    SemanticPackNlqExample,
+    SemanticPackSemanticObject,
     SuggestedReportQuestion,
     StoryboardBlock,
     StrictModel,
@@ -35,6 +46,18 @@ DEFAULT_MODULE3_OPENAI_MODEL = "gpt-5.4-mini"
 OPENAI_TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 MODULE3_CONTRACT_PROMPT_VERSION = "module3-contract-v2"
 MODULE3_SUGGESTION_PROMPT_VERSION = "module3-suggestions-v1"
+MODULE3_OLLAMA_CONTRACT_PROMPT_VERSION = "module3-contract-ollama-v2"
+MODULE3_OLLAMA_SUGGESTION_PROMPT_VERSION = "module3-suggestions-ollama-v2"
+MODULE3_OLLAMA_NUM_CTX = 4096
+MODULE3_OLLAMA_CONTRACT_NUM_PREDICT = 900
+MODULE3_OLLAMA_SUGGESTION_NUM_PREDICT = 600
+MODULE3_OLLAMA_TOP_K = 40
+MODULE3_OLLAMA_TOP_P = 0.85
+MODULE3_OLLAMA_REPEAT_PENALTY = 1.05
+MODULE3_OLLAMA_ACCEPTANCE_SEED = 20260405
+MODULE3_OLLAMA_QWEN14_NUM_CTX = 4096
+MODULE3_OLLAMA_QWEN14_CONTRACT_NUM_PREDICT = 650
+MODULE3_OLLAMA_QWEN14_SUGGESTION_NUM_PREDICT = 420
 ROW_COUNT_MEASURE = "record_count"
 _NULL_SELECTIONS = {"", "null", "none", "n/a", "na", "not needed", "not_applicable"}
 _FIELD_TOKEN_EXPANSIONS = {
@@ -112,6 +135,12 @@ class ReportContractPlannerRequest(StrictModel):
     candidate_time_fields: list[str] = Field(default_factory=list)
     kpi_candidates: list[KPIRegistryCandidate] = Field(default_factory=list)
     derived_metrics: list[DerivedMetricDefinition] = Field(default_factory=list)
+    semantic_objects: list[SemanticPackSemanticObject] = Field(default_factory=list)
+    governed_kpis: list[GovernedKpiDefinition] = Field(default_factory=list)
+    nlq_examples: list[SemanticPackNlqExample] = Field(default_factory=list)
+    field_synonyms: dict[str, list[str]] = Field(default_factory=dict)
+    phi_policies: dict[str, str] = Field(default_factory=dict)
+    ambiguity_rules: list[str] = Field(default_factory=list)
     supported_archetypes: list[str] = Field(default_factory=list)
     prompt: str
     follow_up_answers: dict[str, str] = Field(default_factory=dict)
@@ -159,6 +188,47 @@ class ReportSuggestionBatchResult(StrictModel):
     usage_output_tokens: int | None = None
     usage_total_tokens: int | None = None
     estimated_cost_usd: float | None = None
+
+
+class OllamaReportContractDraftResult(StrictModel):
+    status: str = "draft"
+    business_question: str
+    decision_summary: str = ""
+    story_title: str = ""
+    audience: ReportAudience = "general"
+    report_mode: ReportMode = "executive"
+    analysis_type: AnalysisType = "summary"
+    recommended_archetype: str = "Executive Summary"
+    primary_metric_kind: MetricKind = "raw"
+    primary_metric_id: str | None = None
+    primary_measure: str | None = None
+    primary_dimension: str | None = None
+    primary_time_field: str | None = None
+    what_i_heard: list[str] = Field(default_factory=list)
+    what_will_be_built: list[str] = Field(default_factory=list)
+    follow_up_questions: list[str] = Field(default_factory=list)
+    caveats: list[str] = Field(default_factory=list)
+    quality_notes: list[str] = Field(default_factory=list)
+
+
+class OllamaSuggestedReportQuestion(StrictModel):
+    question: str
+    why_it_matters: str
+    primary_metric_kind: MetricKind = "raw"
+    primary_metric_id: str | None = None
+    primary_measure: str | None = None
+    evidence_fields: list[str] = Field(default_factory=list)
+    suggested_visual_families: list[str] = Field(default_factory=list)
+    default_decision_summary: str = ""
+    default_story_title: str = ""
+    default_analysis_type: AnalysisType = "summary"
+    default_report_mode: ReportMode = "executive"
+
+
+class OllamaReportSuggestionBatchResult(StrictModel):
+    status: str = "ready"
+    notes: list[str] = Field(default_factory=list)
+    suggestions: list[OllamaSuggestedReportQuestion] = Field(default_factory=list)
 
 
 class ReportContractPlannerRuntimeError(ValueError):
@@ -238,11 +308,25 @@ def _module3_openai_model() -> str:
 
 
 def _module3_ollama_model() -> str:
-    return _env("MODULE3_OLLAMA_MODEL") or DEFAULT_MODULE3_OLLAMA_MODEL
+    return _env("MODULE3_OLLAMA_MODEL") or local_ollama_model_for_module("module3", DEFAULT_MODULE3_OLLAMA_MODEL)
 
 
 def _module3_ollama_base_url() -> str:
     return provider_runtime.default_ollama_base_url("MODULE3_OLLAMA_BASE_URL", "OLLAMA_BASE_URL") or "http://127.0.0.1:11434"
+
+
+def _module3_allow_ollama_fallback() -> bool:
+    explicit = _env("MODULE3_ALLOW_OLLAMA_FALLBACK")
+    if explicit is not None:
+        return provider_runtime.env_flag("MODULE3_ALLOW_OLLAMA_FALLBACK", True)
+    return not launcher_module_is_locked_to_ollama("module3")
+
+
+def _module3_allow_openai_fallback() -> bool:
+    explicit = _env("MODULE3_ALLOW_OPENAI_FALLBACK")
+    if explicit is not None:
+        return provider_runtime.env_flag("MODULE3_ALLOW_OPENAI_FALLBACK", True)
+    return not launcher_module_is_locked_to_ollama("module3")
 
 
 def _module3_openai_contract_max_output_tokens() -> int:
@@ -253,8 +337,97 @@ def _module3_openai_suggestion_max_output_tokens() -> int:
     return max(1200, _int_env("MODULE3_OPENAI_SUGGESTION_MAX_OUTPUT_TOKENS", 4200))
 
 
+def _module3_ollama_runner_profile(model_name: str | None = None) -> dict[str, int]:
+    effective_model = (model_name or _module3_ollama_model() or "").strip().lower()
+    if effective_model != "qwen2.5:14b":
+        return {}
+    return {
+        "num_ctx": max(2048, _int_env("MODULE3_OLLAMA_QWEN14_NUM_CTX", MODULE3_OLLAMA_QWEN14_NUM_CTX)),
+        "contract_num_predict": max(
+            400,
+            _int_env(
+                "MODULE3_OLLAMA_QWEN14_CONTRACT_NUM_PREDICT",
+                MODULE3_OLLAMA_QWEN14_CONTRACT_NUM_PREDICT,
+            ),
+        ),
+        "suggestion_num_predict": max(
+            280,
+            _int_env(
+                "MODULE3_OLLAMA_QWEN14_SUGGESTION_NUM_PREDICT",
+                MODULE3_OLLAMA_QWEN14_SUGGESTION_NUM_PREDICT,
+            ),
+        ),
+    }
+
+
+def _module3_ollama_is_qwen14(model_name: str | None = None) -> bool:
+    return bool(_module3_ollama_runner_profile(model_name))
+
+
+def _module3_ollama_effective_suggestion_count(
+    desired_count: int,
+    model_name: str | None = None,
+) -> int:
+    target = max(1, desired_count)
+    if not _module3_ollama_is_qwen14(model_name):
+        return target
+    return 3 if target >= 3 else target
+
+
 def _module3_ollama_num_predict() -> int:
-    return max(800, _int_env("MODULE3_OLLAMA_NUM_PREDICT", 4800))
+    return max(400, _int_env("MODULE3_OLLAMA_NUM_PREDICT", MODULE3_OLLAMA_CONTRACT_NUM_PREDICT))
+
+
+def _module3_ollama_contract_num_predict(model_name: str | None = None) -> int:
+    runner_profile = _module3_ollama_runner_profile(model_name)
+    shared_budget = _int_env(
+        "MODULE3_OLLAMA_NUM_PREDICT",
+        int(runner_profile.get("contract_num_predict", MODULE3_OLLAMA_CONTRACT_NUM_PREDICT)),
+    )
+    default_budget = min(shared_budget, int(runner_profile.get("contract_num_predict", MODULE3_OLLAMA_CONTRACT_NUM_PREDICT)))
+    return max(400, _int_env("MODULE3_OLLAMA_CONTRACT_NUM_PREDICT", default_budget))
+
+
+def _module3_ollama_suggestion_num_predict(model_name: str | None = None) -> int:
+    runner_profile = _module3_ollama_runner_profile(model_name)
+    shared_budget = _int_env(
+        "MODULE3_OLLAMA_NUM_PREDICT",
+        int(runner_profile.get("suggestion_num_predict", MODULE3_OLLAMA_SUGGESTION_NUM_PREDICT)),
+    )
+    default_budget = min(
+        shared_budget,
+        int(runner_profile.get("suggestion_num_predict", MODULE3_OLLAMA_SUGGESTION_NUM_PREDICT)),
+    )
+    return max(280, _int_env("MODULE3_OLLAMA_SUGGESTION_NUM_PREDICT", default_budget))
+
+
+def _module3_ollama_common_options(model_name: str | None = None) -> dict[str, object]:
+    runner_profile = _module3_ollama_runner_profile(model_name)
+    options: dict[str, object] = {
+        "temperature": _float_env("MODULE3_OLLAMA_TEMPERATURE", 0.0),
+        "num_ctx": max(2048, _int_env("MODULE3_OLLAMA_NUM_CTX", int(runner_profile.get("num_ctx", MODULE3_OLLAMA_NUM_CTX)))),
+        "top_k": max(1, _int_env("MODULE3_OLLAMA_TOP_K", MODULE3_OLLAMA_TOP_K)),
+        "top_p": min(1.0, max(0.1, _float_env("MODULE3_OLLAMA_TOP_P", MODULE3_OLLAMA_TOP_P))),
+        "repeat_penalty": max(1.0, _float_env("MODULE3_OLLAMA_REPEAT_PENALTY", MODULE3_OLLAMA_REPEAT_PENALTY)),
+    }
+    seed = resolved_acceptance_seed("MODULE3_OLLAMA_SEED", default=MODULE3_OLLAMA_ACCEPTANCE_SEED)
+    if seed is not None:
+        options["seed"] = seed
+    return options
+
+
+def _module3_ollama_contract_options(model_name: str | None = None) -> dict[str, object]:
+    return {
+        **_module3_ollama_common_options(model_name),
+        "num_predict": _module3_ollama_contract_num_predict(model_name),
+    }
+
+
+def _module3_ollama_suggestion_options(model_name: str | None = None) -> dict[str, object]:
+    return {
+        **_module3_ollama_common_options(model_name),
+        "num_predict": _module3_ollama_suggestion_num_predict(model_name),
+    }
 
 
 def _normalize_selector(value: str) -> str:
@@ -280,6 +453,15 @@ def _field_aliases(name: str) -> set[str]:
     if name.lower() == ROW_COUNT_MEASURE:
         aliases.update(_ROW_COUNT_ALIASES)
     return {alias for alias in aliases if alias}
+
+
+def _field_aliases_for_request(request: ReportContractPlannerRequest, field_name: str) -> list[str]:
+    return sorted(
+        {
+            *_field_aliases(field_name),
+            *request.field_synonyms.get(field_name, []),
+        }
+    )[:10]
 
 
 def _extract_json_text(payload: object) -> str:
@@ -462,6 +644,47 @@ def _response_schema(request: ReportContractPlannerRequest) -> dict[str, object]
     return normalized
 
 
+def _ollama_contract_response_schema(request: ReportContractPlannerRequest) -> dict[str, object]:
+    schema = copy.deepcopy(OllamaReportContractDraftResult.model_json_schema())
+    normalized = _normalize_openai_schema_node(schema)
+    if not isinstance(normalized, dict):
+        raise ValueError("Ollama report-contract schema must be an object.")
+
+    properties = normalized.get("properties")
+    if isinstance(properties, dict):
+        status = properties.get("status")
+        if isinstance(status, dict):
+            status["enum"] = ["draft", "needs_input", "blocked"]
+        audience = properties.get("audience")
+        if isinstance(audience, dict):
+            audience["enum"] = ["executive", "operator", "analyst", "general"]
+        report_mode = properties.get("report_mode")
+        if isinstance(report_mode, dict):
+            report_mode["enum"] = ["executive", "operational", "analyst"]
+        analysis_type = properties.get("analysis_type")
+        if isinstance(analysis_type, dict):
+            analysis_type["enum"] = ["summary", "trend", "comparison", "diagnostic", "monitoring"]
+        recommended_archetype = properties.get("recommended_archetype")
+        if isinstance(recommended_archetype, dict):
+            recommended_archetype["enum"] = request.supported_archetypes or ["Executive Summary"]
+        primary_metric_kind = properties.get("primary_metric_kind")
+        if isinstance(primary_metric_kind, dict):
+            primary_metric_kind["enum"] = ["raw", "derived"]
+        primary_metric_id = properties.get("primary_metric_id")
+        if isinstance(primary_metric_id, dict):
+            primary_metric_id["enum"] = [metric.metric_id for metric in request.derived_metrics] + [None]
+        primary_measure = properties.get("primary_measure")
+        if isinstance(primary_measure, dict):
+            primary_measure["enum"] = _allowed_field_enum(request.candidate_measures) + [None]
+        primary_dimension = properties.get("primary_dimension")
+        if isinstance(primary_dimension, dict):
+            primary_dimension["enum"] = _allowed_field_enum(request.candidate_dimensions) + [None]
+        primary_time_field = properties.get("primary_time_field")
+        if isinstance(primary_time_field, dict):
+            primary_time_field["enum"] = _allowed_field_enum(request.candidate_time_fields) + [None]
+    return normalized
+
+
 def _suggestion_response_schema(
     request: ReportContractPlannerRequest,
     *,
@@ -543,6 +766,49 @@ def _suggestion_response_schema(
     return normalized
 
 
+def _ollama_suggestion_response_schema(
+    request: ReportContractPlannerRequest,
+    *,
+    desired_count: int,
+    model_name: str | None = None,
+) -> dict[str, object]:
+    effective_desired_count = _module3_ollama_effective_suggestion_count(desired_count, model_name)
+    schema = copy.deepcopy(OllamaReportSuggestionBatchResult.model_json_schema())
+    normalized = _normalize_openai_schema_node(schema)
+    if not isinstance(normalized, dict):
+        raise ValueError("Ollama report-suggestion schema must be an object.")
+
+    properties = normalized.get("properties")
+    if isinstance(properties, dict):
+        status = properties.get("status")
+        if isinstance(status, dict):
+            status["enum"] = ["ready"]
+        suggestions = properties.get("suggestions")
+        if isinstance(suggestions, dict):
+            items = suggestions.get("items")
+            if isinstance(items, dict):
+                item_properties = items.get("properties")
+                if isinstance(item_properties, dict):
+                    primary_metric_kind = item_properties.get("primary_metric_kind")
+                    if isinstance(primary_metric_kind, dict):
+                        primary_metric_kind["enum"] = ["raw", "derived"]
+                    primary_metric_id = item_properties.get("primary_metric_id")
+                    if isinstance(primary_metric_id, dict):
+                        primary_metric_id["enum"] = [metric.metric_id for metric in request.derived_metrics] + [None]
+                    primary_measure = item_properties.get("primary_measure")
+                    if isinstance(primary_measure, dict):
+                        primary_measure["enum"] = _allowed_field_enum(request.candidate_measures) + [None]
+                    default_analysis_type = item_properties.get("default_analysis_type")
+                    if isinstance(default_analysis_type, dict):
+                        default_analysis_type["enum"] = ["summary", "trend", "comparison", "diagnostic", "monitoring"]
+                    default_report_mode = item_properties.get("default_report_mode")
+                    if isinstance(default_report_mode, dict):
+                        default_report_mode["enum"] = ["executive", "operational", "analyst"]
+            suggestions["minItems"] = min(3, max(1, effective_desired_count))
+            suggestions["maxItems"] = effective_desired_count
+    return normalized
+
+
 def _build_suggestion_prompt(
     request: ReportContractPlannerRequest,
     *,
@@ -570,6 +836,8 @@ def _build_suggestion_prompt(
         "Suggestions must be diverse across KPI, trend, comparison, diagnostic, or composition opportunities when the dataset supports that variety.\n"
         "Each suggestion must be mapping-ready for Define the report: it needs a clear question, mode, analysis type, metric intent, section intent, and visual family candidates.\n"
         "Do not invent fields, dimensions, KPIs, or business concepts that are not grounded in the packet.\n"
+        "Use semantic-object context, governed KPI definitions, field synonyms, NLQ exemplars, and ambiguity notes when they sharpen grounding.\n"
+        "Respect PHI and sensitivity notes when choosing evidence fields or question phrasing.\n"
         "Do not use row count as the hero answer for a non-count question.\n"
         "Prefer surprising but defensible questions that surface real operational or analytical value from the dataset."
     )
@@ -589,6 +857,12 @@ def _build_suggestion_prompt(
             "candidate_dimensions": request.candidate_dimensions,
             "candidate_time_fields": request.candidate_time_fields,
             "derived_metric_catalog": derived_metric_catalog,
+            "semantic_objects": [item.model_dump(mode="json") for item in request.semantic_objects[:10]],
+            "governed_kpis": [item.model_dump(mode="json") for item in request.governed_kpis[:12]],
+            "field_synonyms": {key: value[:8] for key, value in list(request.field_synonyms.items())[:20]},
+            "phi_policies": request.phi_policies,
+            "ambiguity_rules": request.ambiguity_rules[:10],
+            "nlq_examples": [item.model_dump(mode="json") for item in request.nlq_examples[:12]],
             "visual_library": report_visual_registry.available_visual_kinds(),
             "excluded_questions": excluded_questions[:12],
             "desired_count": desired_count,
@@ -833,6 +1107,7 @@ def _measure_priority(request: ReportContractPlannerRequest, field_name: str) ->
     tokens = _prompt_tokens(request.prompt)
     lowered = field_name.lower()
     non_count_prompt = _requires_non_count_metric(request.prompt)
+    payer_balance_prompt = _is_payer_balance_denial_prompt(request.prompt)
     score = min(40, _field_match_score(request.prompt, field_name))
     if lowered == ROW_COUNT_MEASURE:
         score += 20
@@ -848,8 +1123,30 @@ def _measure_priority(request: ReportContractPlannerRequest, field_name: str) ->
         score += 15
     if lowered == "bal_amt":
         score += 25
-        if {"financial", "exposure", "balance", "balances", "cost", "spend"} & tokens:
+        if {
+            "financial",
+            "exposure",
+            "balance",
+            "balances",
+            "cost",
+            "spend",
+            "payer",
+            "payor",
+            "insurance",
+            "plan",
+            "denial",
+            "burden",
+            "claim",
+        } & tokens:
             score += 35
+        if payer_balance_prompt:
+            score += 120
+    if payer_balance_prompt and lowered in {"time_to_provider_minutes", "los_minutes", "boarding_minutes", "wait_minutes"}:
+        score -= 70
+    if lowered == "paid_amount" and {"paid", "payment", "payments", "reimbursement", "payer", "insurance"} & tokens:
+        score += 25
+    if lowered == "allowed_amount" and {"allowed", "allowable", "reimbursement", "coverage"} & tokens:
+        score += 20
     if lowered == "score":
         score += 20
         if {"score", "scores", "survey", "feedback", "sentiment", "quality", "satisfaction", "risk"} & tokens:
@@ -873,19 +1170,108 @@ def _measure_priority(request: ReportContractPlannerRequest, field_name: str) ->
     return score
 
 
+def _is_boarding_hotspot_prompt(prompt: str | None) -> bool:
+    tokens = _prompt_tokens(prompt)
+    return bool(
+        {"boarding", "boarded"} & tokens
+        and {"facility", "facilities"} & tokens
+        and {"shift", "shifts"} & tokens
+        and {"delay", "delays", "bottleneck", "bottlenecks", "hotspot", "hotspots"} & tokens
+    )
+
+
+def _is_payer_balance_denial_prompt(prompt: str | None) -> bool:
+    tokens = _prompt_tokens(prompt)
+    if not ({"payer", "payor", "insurance", "plan"} & tokens):
+        return False
+    if {"balance", "balances", "burden", "exposure", "denial", "denials", "denied", "claim", "claims"} & tokens:
+        return True
+    normalized = _normalize_selector(prompt or "")
+    return "claim status" in normalized or "financial exposure" in normalized
+
+
+def _is_patient_segment_wait_prompt(prompt: str | None) -> bool:
+    tokens = _selector_tokens(prompt)
+    if not ({"wait", "waiting", "provider"} & tokens or "time to provider" in _normalize_selector(prompt or "")):
+        return False
+    return bool({"patient", "segment"} & tokens)
+
+
+def _requires_tight_suggestion_alignment(prompt: str | None) -> bool:
+    return _is_payer_balance_denial_prompt(prompt) or _is_patient_segment_wait_prompt(prompt)
+
+
+def _suggestion_focus_alignment_score(prompt: str | None, question: str | None) -> int:
+    prompt_tokens = _selector_tokens(prompt)
+    question_tokens = _selector_tokens(question)
+    overlap_tokens = prompt_tokens - {"which", "what", "how", "long", "largest", "highest", "driving", "experiencing"}
+    score = len(overlap_tokens & question_tokens) * 8
+    if _is_payer_balance_denial_prompt(prompt):
+        if {"payer", "payor", "insurance", "plan"} & question_tokens:
+            score += 80
+        if {"balance", "denial", "claim", "burden", "exposure"} & question_tokens:
+            score += 80
+        if {"wait", "waiting", "provider", "stay", "staying", "complaint", "lwbs"} & question_tokens and not (
+            {"payer", "payor", "insurance", "plan", "balance", "denial", "claim"} & question_tokens
+        ):
+            score -= 90
+    elif _is_patient_segment_wait_prompt(prompt):
+        if {"wait", "waiting", "provider"} & question_tokens or "time to provider" in _normalize_selector(question or ""):
+            score += 80
+        if {"patient", "segment", "insurance", "language", "arrival", "sex", "age", "complaint"} & question_tokens:
+            score += 60
+        if {"balance", "denial", "claim", "payer", "payor", "charge", "charges", "cost", "costs"} & question_tokens:
+            score -= 90
+        if {"stay", "staying", "disposition"} & question_tokens and not ({"wait", "waiting", "provider"} & question_tokens):
+            score -= 60
+    return score
+
+
+def _candidate_lookup(values: list[str]) -> dict[str, str]:
+    return {value.lower(): value for value in values}
+
+
 def _dimension_priority(request: ReportContractPlannerRequest, field_name: str) -> int:
     tokens = _prompt_tokens(request.prompt)
     lowered = field_name.lower()
+    payer_balance_prompt = _is_payer_balance_denial_prompt(request.prompt)
     score = report_visual_registry.patient_segment_dimension_score(field_name, request.prompt) + _field_match_score(
         request.prompt,
         field_name,
     )
+    if lowered in {"facility", "site", "location", "department", "dept_nm", "loc"} and {
+        "facility",
+        "facilities",
+        "site",
+        "sites",
+        "location",
+        "locations",
+        "department",
+        "departments",
+    } & tokens:
+        score += 80
+    if lowered in {"shift_bucket", "shift", "shift_name", "shift_nm"} and {"shift", "shifts"} & tokens:
+        score += 80
     if lowered in {"pt_name", "notes", "allergies", "problem_list"}:
         score -= 25
     if lowered == "payor":
         score += 20
         if {"payer", "payor", "mix", "insurance"} & tokens:
             score += 40
+        if payer_balance_prompt:
+            score += 80
+    if lowered == "insurance_type" and {"payer", "payor", "insurance", "coverage"} & tokens:
+        score += 55
+        if payer_balance_prompt:
+            score += 45
+    if lowered == "plan_name" and {"plan", "plans", "payer", "payor", "insurance"} & tokens:
+        score += 65
+        if payer_balance_prompt:
+            score += 45
+    if lowered in {"denial_flag", "claim_status"} and {"denial", "denials", "claim", "claims", "status", "burden"} & tokens:
+        score += 55
+        if payer_balance_prompt:
+            score += 45
     if lowered in {"dept_nm", "loc"} and {"department", "location", "site", "service"} & tokens:
         score += 25
     if lowered in {"prov_nm", "prov_id"} and {"provider", "clinician", "physician"} & tokens:
@@ -918,6 +1304,15 @@ def _time_field_priority(request: ReportContractPlannerRequest, field_name: str)
 
 def _default_measure(request: ReportContractPlannerRequest) -> tuple[str | None, str | None]:
     measure_names = list(request.candidate_measures)
+    if _is_boarding_hotspot_prompt(request.prompt):
+        measure_lookup = _candidate_lookup(measure_names)
+        boarding_measure = measure_lookup.get("boarding_minutes")
+        if boarding_measure is not None:
+            return boarding_measure, measure_lookup.get(ROW_COUNT_MEASURE)
+    if _is_payer_balance_denial_prompt(request.prompt):
+        balance_measure = _first_matching_field(measure_names, "balance", "balances", "financial exposure", "amount due")
+        if balance_measure is not None:
+            return balance_measure, None
     comparison_measure: str | None = None
     if measure_names:
         ranked_measures = sorted(
@@ -953,6 +1348,16 @@ def _default_measure(request: ReportContractPlannerRequest) -> tuple[str | None,
 def _default_dimension(request: ReportContractPlannerRequest) -> str | None:
     if not request.candidate_dimensions:
         return None
+    if _is_boarding_hotspot_prompt(request.prompt):
+        dimension_lookup = _candidate_lookup(request.candidate_dimensions)
+        for candidate in ("facility", "department", "site", "location"):
+            if candidate in dimension_lookup:
+                return dimension_lookup[candidate]
+    if _is_payer_balance_denial_prompt(request.prompt):
+        for candidate in ("plan_name", "insurance_type", "payor", "claim_status", "denial_flag"):
+            resolved = _first_matching_field(request.candidate_dimensions, candidate)
+            if resolved is not None:
+                return resolved
     ranked_dimensions = sorted(
         request.candidate_dimensions,
         key=lambda field_name: (-_dimension_priority(request, field_name), request.candidate_dimensions.index(field_name)),
@@ -961,6 +1366,8 @@ def _default_dimension(request: ReportContractPlannerRequest) -> str | None:
 
 
 def _default_time_field(request: ReportContractPlannerRequest) -> str | None:
+    if _is_boarding_hotspot_prompt(request.prompt):
+        return None
     if not request.candidate_time_fields or not _prompt_wants_time_field(request.prompt):
         return None
     ranked_time_fields = sorted(
@@ -1001,6 +1408,10 @@ def _derived_metric_priority(request: ReportContractPlannerRequest, metric: Deri
         score += 120
     if metric.metric_id == "ed_length_of_stay" and {"stay", "length", "los", "boarding"} & prompt_tokens:
         score += 110
+        if {"boarding", "boarded"} & prompt_tokens and "boarding_minutes" in {
+            field_name.lower() for field_name in request.candidate_measures
+        }:
+            score -= 120
     if metric.metric_id == "left_without_being_seen_rate" and (
         {"lwbs", "left", "without", "seen"} & prompt_tokens
     ):
@@ -1015,6 +1426,8 @@ def _derived_metric_priority(request: ReportContractPlannerRequest, metric: Deri
 
 
 def _default_derived_metric(request: ReportContractPlannerRequest) -> DerivedMetricDefinition | None:
+    if _is_payer_balance_denial_prompt(request.prompt):
+        return None
     if not request.derived_metrics:
         return None
     ranked = sorted(
@@ -1057,6 +1470,12 @@ def _wait_time_follow_up(request: ReportContractPlannerRequest) -> str | None:
 def _default_metric_bundle(
     request: ReportContractPlannerRequest,
 ) -> tuple[MetricKind, DerivedMetricDefinition | None, str | None, str | None]:
+    if _is_boarding_hotspot_prompt(request.prompt):
+        primary_measure, comparison_measure = _default_measure(request)
+        return "raw", None, primary_measure, comparison_measure
+    if _is_payer_balance_denial_prompt(request.prompt):
+        primary_measure, comparison_measure = _default_measure(request)
+        return "raw", None, primary_measure, comparison_measure
     derived_metric = _default_derived_metric(request)
     if derived_metric is not None:
         return "derived", derived_metric, None, None
@@ -1137,6 +1556,11 @@ def _default_decision_summary(prompt: str) -> str:
     trimmed = " ".join(prompt.strip().split())
     if not trimmed:
         return "Summarize the most decision-relevant findings from the cleaned working layer."
+    if _is_payer_balance_denial_prompt(trimmed):
+        return (
+            "Show which payer and plan segments carry the highest balance exposure, "
+            "and keep denial burden visible as supporting context."
+        )
     return trimmed[:220]
 
 
@@ -1171,6 +1595,8 @@ def _default_story_title(request: ReportContractPlannerRequest, archetype: str, 
         if metric.metric_id == "forecast_variance":
             return "Forecast variance review"
         return metric.title
+    if _is_payer_balance_denial_prompt(request.prompt):
+        return "Payer balance and denial burden"
     entity = _field_label(request.entity_name)
     return f"{entity} {archetype}".strip()
 
@@ -1440,6 +1866,21 @@ def _suggested_questions_for_request(
     primary_time_field = request.candidate_time_fields[0] if request.candidate_time_fields else None
     status_field = _first_matching_field(safe_fields, "status", "state")
     owner_field = _first_matching_field(safe_fields, "owner", "manager", "team")
+    insurance_field = _first_matching_field(safe_fields, "insurance", "payer", "payor")
+    plan_field = _first_matching_field(safe_fields, "plan", "plan name")
+    denial_field = _first_matching_field(safe_fields, "denial", "claim status")
+    balance_field = _first_matching_field(request.candidate_measures, "balance", "balance amount", "financial exposure")
+    charge_field = _first_matching_field(request.candidate_measures, "charge", "charges", "cost", "balance", "amount")
+    age_field = _first_matching_field(safe_fields, "age", "age band")
+    language_field = _first_matching_field(safe_fields, "language")
+    arrival_mode_field = _first_matching_field(safe_fields, "arrival mode")
+    sex_field = _first_matching_field(safe_fields, "sex")
+    chief_complaint_field = _first_matching_field(safe_fields, "chief complaint")
+    disposition_field = _first_matching_field(safe_fields, "disposition")
+    paid_amount_field = _first_matching_field(request.candidate_measures, "paid", "payment", "payments")
+    allowed_amount_field = _first_matching_field(request.candidate_measures, "allowed", "allowable")
+    payer_balance_prompt = _is_payer_balance_denial_prompt(request.prompt)
+    patient_segment_wait_prompt = _is_patient_segment_wait_prompt(request.prompt)
     duration_like_field = _first_matching_field(
         request.candidate_measures,
         "hours",
@@ -1453,6 +1894,159 @@ def _suggested_questions_for_request(
     )
     volume_dimension_field = primary_dimension_field or secondary_dimension_field or owner_field or status_field
     count_supporting_dimension = secondary_dimension_field or status_field or owner_field
+
+    if patient_segment_wait_prompt and "avg_time_to_provider" in derived_metrics:
+        metric = derived_metrics["avg_time_to_provider"]
+        append_suggestion(
+            question="Which patient segments are experiencing the longest ED waits?",
+            why_it_matters="Valid because the semantic model can derive average time to provider from the available arrival and provider-seen timestamps.",
+            primary_metric_kind="derived",
+            primary_metric_id="avg_time_to_provider",
+            primary_measure=None,
+            evidence_fields=list(metric.source_fields),
+            evidence_metric_id=metric.metric_id,
+            uses_derived_metric=True,
+            default_decision_summary="Use arrival-to-provider timing to show which patient segments are waiting longest and where delays are concentrated.",
+            default_story_title="ED wait time by patient segment",
+            default_analysis_type="diagnostic",
+            default_report_mode="operational",
+            suggested_section_intent="Lead with the patient segments experiencing the longest waits, then show where the delay concentration is strongest.",
+            suggested_visual_families=["horizontal_bar", "box_plot", "dot_plot"],
+            reportability_score=0.95,
+        )
+        if insurance_field and arrival_mode_field:
+            append_suggestion(
+                question="How do ED wait times differ by insurance type and arrival mode?",
+                why_it_matters="Valid because the workbook includes insurance and arrival-mode fields that support patient-segment wait-time comparisons.",
+                primary_metric_kind="derived",
+                primary_metric_id="avg_time_to_provider",
+                primary_measure=None,
+                evidence_fields=[field for field in [*metric.source_fields, insurance_field, arrival_mode_field] if field],
+                evidence_metric_id=metric.metric_id,
+                uses_derived_metric=True,
+                default_decision_summary="Compare wait time across insurance and arrival-mode segments to show which patient groups are facing the longest access delays.",
+                default_story_title="ED wait time by insurance and arrival mode",
+                default_analysis_type="comparison",
+                default_report_mode="operational",
+                suggested_section_intent="Compare patient-facing segments such as insurance and arrival mode before moving into operational follow-up.",
+                suggested_visual_families=["grouped_bar_chart", "horizontal_bar", "box_plot"],
+                reportability_score=0.92,
+            )
+        if language_field or chief_complaint_field:
+            segment_fields = [field for field in [language_field, chief_complaint_field] if field]
+            append_suggestion(
+                question="Which language or chief complaint groups are associated with the longest waits before provider evaluation?",
+                why_it_matters="Valid because the workbook includes language and complaint fields that support patient-facing wait-time segmentation.",
+                primary_metric_kind="derived",
+                primary_metric_id="avg_time_to_provider",
+                primary_measure=None,
+                evidence_fields=[field for field in [*metric.source_fields, *segment_fields] if field],
+                evidence_metric_id=metric.metric_id,
+                uses_derived_metric=True,
+                default_decision_summary="Compare wait time across language and complaint groups to show where the longest delays cluster for patients.",
+                default_story_title="ED wait time by language and complaint group",
+                default_analysis_type="diagnostic",
+                default_report_mode="operational",
+                suggested_section_intent="Show which patient-facing subgroups carry the longest waits before drilling into operational causes.",
+                suggested_visual_families=["horizontal_bar", "grouped_bar_chart", "matrix_table"],
+                reportability_score=0.9,
+            )
+        if sex_field or age_field:
+            segment_fields = [field for field in [sex_field, age_field] if field]
+            append_suggestion(
+                question="Do age or sex segments show meaningfully different time-to-provider delays?",
+                why_it_matters="Valid because the workbook includes age and sex fields that support demographic wait-time segmentation.",
+                primary_metric_kind="derived",
+                primary_metric_id="avg_time_to_provider",
+                primary_measure=None,
+                evidence_fields=[field for field in [*metric.source_fields, *segment_fields] if field],
+                evidence_metric_id=metric.metric_id,
+                uses_derived_metric=True,
+                default_decision_summary="Compare time to provider across age and sex segments to show whether demographic groups are experiencing uneven delays.",
+                default_story_title="ED wait time by age and sex segment",
+                default_analysis_type="comparison",
+                default_report_mode="operational",
+                suggested_section_intent="Use demographic patient segments to test whether access delays are concentrated in a specific cohort.",
+                suggested_visual_families=["grouped_bar_chart", "box_plot", "dot_plot"],
+                reportability_score=0.88,
+            )
+        if len(suggestions) >= 3:
+            return suggestions[:4]
+
+    if payer_balance_prompt and insurance_field and plan_field and balance_field:
+        append_suggestion(
+            question="Which payer-plan combinations are driving the largest balance and denial burden?",
+            why_it_matters="Valid because the workbook includes payer, plan, balance, and claims outcome fields that support a direct revenue-cycle burden comparison.",
+            primary_metric_kind="raw",
+            primary_metric_id=None,
+            primary_measure=balance_field,
+            evidence_fields=[field for field in [insurance_field, plan_field, balance_field, denial_field] if field],
+            evidence_metric_id=balance_field,
+            uses_derived_metric=False,
+            default_decision_summary="Compare outstanding balance by payer-plan combination and keep denial burden visible so the largest revenue-cycle exposures are obvious.",
+            default_story_title="Payer balance and denial burden",
+            default_analysis_type="comparison",
+            default_report_mode="executive",
+            suggested_section_intent="Lead with the payer-plan combinations carrying the largest balance burden, then show where denial pressure is reinforcing that exposure.",
+            suggested_visual_families=["waterfall_chart", "grouped_bar_chart", "matrix_table"],
+            reportability_score=0.95,
+        )
+        if denial_field:
+            append_suggestion(
+                question="How do denial pressure and outstanding balance differ across payers?",
+                why_it_matters="Valid because the workbook includes payer, denial, and balance fields that support a direct burden comparison.",
+                primary_metric_kind="raw",
+                primary_metric_id=None,
+                primary_measure=balance_field,
+                evidence_fields=[field for field in [insurance_field, denial_field, balance_field] if field],
+                evidence_metric_id=balance_field,
+                uses_derived_metric=False,
+                default_decision_summary="Show which payers combine the highest balance exposure with the heaviest denial pressure.",
+                default_story_title="Payer denial and balance burden",
+                default_analysis_type="comparison",
+                default_report_mode="executive",
+                suggested_section_intent="Compare balance burden across payers, then use denial status as the supporting explanation for where recovery risk is concentrated.",
+                suggested_visual_families=["grouped_bar_chart", "heatmap_table", "horizontal_bar"],
+                reportability_score=0.92,
+            )
+            append_suggestion(
+                question="Which claim statuses or denial patterns are reinforcing the highest payer-plan balances?",
+                why_it_matters="Valid because the workbook includes plan, balance, and claim outcome fields needed to isolate the revenue-cycle patterns behind the largest exposures.",
+                primary_metric_kind="raw",
+                primary_metric_id=None,
+                primary_measure=balance_field,
+                evidence_fields=[field for field in [insurance_field, plan_field, denial_field, balance_field] if field],
+                evidence_metric_id=balance_field,
+                uses_derived_metric=False,
+                default_decision_summary="Use claim status and denial patterns to explain which payer-plan balances are least likely to clear quickly.",
+                default_story_title="Claim outcome pressure on payer-plan balances",
+                default_analysis_type="diagnostic",
+                default_report_mode="executive",
+                suggested_section_intent="Show which denial or claim-status patterns are reinforcing the highest payer-plan balances so recovery risk is obvious.",
+                suggested_visual_families=["heatmap_table", "matrix_table", "grouped_bar_chart"],
+                reportability_score=0.9,
+            )
+        if paid_amount_field or allowed_amount_field:
+            recovery_measure = paid_amount_field or allowed_amount_field
+            append_suggestion(
+                question="Which payer-plan combinations still carry the largest unpaid balance after payments are applied?",
+                why_it_matters="Valid because the workbook includes balance plus payment or allowed-amount fields for a direct unpaid-exposure view.",
+                primary_metric_kind="raw",
+                primary_metric_id=None,
+                primary_measure=balance_field,
+                evidence_fields=[field for field in [insurance_field, plan_field, balance_field, recovery_measure] if field],
+                evidence_metric_id=balance_field,
+                uses_derived_metric=False,
+                default_decision_summary="Compare payer-plan balances against downstream payment coverage to show which exposures are still least recovered.",
+                default_story_title="Unpaid balance by payer-plan combination",
+                default_analysis_type="comparison",
+                default_report_mode="executive",
+                suggested_section_intent="Keep the largest payer-plan balances in view while using payment coverage as the supporting context for recovery exposure.",
+                suggested_visual_families=["waterfall_chart", "grouped_bar_chart", "horizontal_bar"],
+                reportability_score=0.89,
+            )
+        if len(suggestions) >= 3:
+            return suggestions[:4]
 
     if "avg_time_to_provider" in derived_metrics:
         metric = derived_metrics["avg_time_to_provider"]
@@ -1492,10 +2086,43 @@ def _suggested_questions_for_request(
             suggested_visual_families=["kpi_card", "horizontal_bar", "box_plot"],
         )
 
-    insurance_field = _first_matching_field(safe_fields, "insurance", "payer", "payor")
-    charge_field = _first_matching_field(request.candidate_measures, "charge", "charges", "cost", "balance", "amount")
-    age_field = _first_matching_field(safe_fields, "age")
-    if insurance_field and charge_field and len(suggestions) < 4:
+    if insurance_field and plan_field and balance_field:
+        append_suggestion(
+            question="Which payer-plan combinations are driving the largest balance and denial burden?",
+            why_it_matters="Valid because the workbook includes payer, plan, balance, and claims outcome fields that support a direct revenue-cycle burden comparison.",
+            primary_metric_kind="raw",
+            primary_metric_id=None,
+            primary_measure=balance_field,
+            evidence_fields=[field for field in [insurance_field, plan_field, balance_field, denial_field] if field],
+            evidence_metric_id=balance_field,
+            uses_derived_metric=False,
+            default_decision_summary="Compare outstanding balance by payer-plan combination and keep denial burden visible so the largest revenue-cycle exposures are obvious.",
+            default_story_title="Payer balance and denial burden",
+            default_analysis_type="comparison",
+            default_report_mode="executive",
+            suggested_section_intent="Lead with the payer-plan combinations carrying the largest balance burden, then show where denial pressure is reinforcing that exposure.",
+            suggested_visual_families=["waterfall_chart", "grouped_bar_chart", "matrix_table"],
+            reportability_score=0.95,
+        )
+    if insurance_field and balance_field and denial_field and len(suggestions) < 4:
+        append_suggestion(
+            question="How do denial pressure and outstanding balance differ across payers?",
+            why_it_matters="Valid because the workbook includes payer, denial, and balance fields that support a direct burden comparison.",
+            primary_metric_kind="raw",
+            primary_metric_id=None,
+            primary_measure=balance_field,
+            evidence_fields=[field for field in [insurance_field, denial_field, balance_field] if field],
+            evidence_metric_id=balance_field,
+            uses_derived_metric=False,
+            default_decision_summary="Show which payers combine the highest balance exposure with the heaviest denial pressure.",
+            default_story_title="Payer denial and balance burden",
+            default_analysis_type="comparison",
+            default_report_mode="executive",
+            suggested_section_intent="Compare balance burden across payers, then use denial status as the supporting explanation for where recovery risk is concentrated.",
+            suggested_visual_families=["grouped_bar_chart", "heatmap_table", "horizontal_bar"],
+            reportability_score=0.92,
+        )
+    if insurance_field and charge_field and len(suggestions) < 4 and not _is_payer_balance_denial_prompt(request.prompt):
         append_suggestion(
             question="Which insurance types have the highest average charges, and how does age differ across them?",
             why_it_matters="Valid because the workbook includes insurance type, charge, and age fields that support a direct financial comparison.",
@@ -1513,8 +2140,6 @@ def _suggested_questions_for_request(
             suggested_visual_families=["grouped_bar_chart", "box_plot", "ranked_table"],
         )
 
-    chief_complaint_field = _first_matching_field(safe_fields, "chief complaint")
-    disposition_field = _first_matching_field(safe_fields, "disposition")
     if chief_complaint_field and disposition_field and len(suggestions) < 4:
         append_suggestion(
             question="Which chief complaints drive the most encounters, and what dispositions follow each complaint?",
@@ -1773,6 +2398,10 @@ def _validated_suggestion_batch(
     allowed_measure_ids = set(request.candidate_measures)
     allowed_derived_ids = {metric.metric_id for metric in request.derived_metrics}
     batch_id = batch.batch_id or uuid4().hex
+    focused_alignment = _requires_tight_suggestion_alignment(request.prompt)
+
+    def _confidence_rank(value: ConfidenceLevel | None) -> int:
+        return {"high": 2, "medium": 1, "low": 0}.get(value or "low", 0)
 
     def try_accept(suggestion: SuggestedReportQuestion, *, fallback_source: bool = False) -> None:
         nonlocal accepted, notes, seen_signatures
@@ -1834,8 +2463,9 @@ def _validated_suggestion_batch(
             }
         )
         seeded_draft = _seed_draft_from_suggestion(request, seeded)
+        mapping_request = request.model_copy(update={"prompt": question})
         try:
-            mapped_contract = build_report_contract(request=request, draft=seeded_draft, suggested_questions=[])
+            mapped_contract = build_report_contract(request=mapping_request, draft=seeded_draft, suggested_questions=[])
         except Exception as exc:
             notes.append(f"Dropped unmappable suggestion '{question}': {exc}")
             return
@@ -1891,14 +2521,45 @@ def _validated_suggestion_batch(
 
     for suggestion in batch.suggestions:
         try_accept(suggestion)
-        if len(accepted) >= desired_count:
+        if not focused_alignment and len(accepted) >= desired_count:
             break
 
-    if len(accepted) < max(3, desired_count - 1):
+    if focused_alignment or len(accepted) < max(3, desired_count - 1):
         for fallback in _suggested_questions_for_request(request):
             try_accept(fallback, fallback_source=True)
-            if len(accepted) >= desired_count:
+            if not focused_alignment and len(accepted) >= desired_count:
                 break
+
+    if focused_alignment:
+        scored_accepted = sorted(
+            [
+                (
+                    _suggestion_focus_alignment_score(request.prompt, suggestion.question),
+                    float(suggestion.reportability_score or 0.0),
+                    _confidence_rank(suggestion.grounding_confidence),
+                    1 if suggestion.uses_derived_metric else 0,
+                    -index,
+                    suggestion,
+                )
+                for index, suggestion in enumerate(accepted)
+            ],
+            reverse=True,
+        )
+        accepted = [suggestion for _, _, _, _, _, suggestion in scored_accepted]
+        strictly_aligned = [
+            suggestion
+            for focus_score, _, _, _, _, suggestion in scored_accepted
+            if focus_score >= 120
+        ]
+        strongly_aligned = [
+            suggestion
+            for focus_score, _, _, _, _, suggestion in scored_accepted
+            if focus_score >= 80
+        ]
+        if len(strictly_aligned) >= desired_count:
+            accepted = strictly_aligned
+        elif len(strongly_aligned) >= max(3, desired_count - 1):
+            accepted = strongly_aligned
 
     return batch.model_copy(
         update={
@@ -2008,6 +2669,9 @@ def _split_prompt_into_requests(prompt: str) -> list[str]:
         if not stripped:
             continue
         if " and " in stripped.lower() and stripped.lower().count("show ") <= 1:
+            if re.search(r"\b(by|across|within|between|per)\b.*\band\b", stripped, flags=re.IGNORECASE):
+                normalized_parts.append(stripped)
+                continue
             if re.search(r"\band\b.*\b(each|within each|for each)\b", stripped, flags=re.IGNORECASE):
                 normalized_parts.append(stripped)
                 continue
@@ -2086,6 +2750,131 @@ def _pick_derived_metric_for_segment(
     return _default_derived_metric(scoped_request)
 
 
+def _strip_duplicate_derived_share_filters(
+    filters: list[ReportFilterSelection],
+    derived_metric: DerivedMetricDefinition | None,
+) -> tuple[list[ReportFilterSelection], list[str]]:
+    if (
+        derived_metric is None
+        or derived_metric.formula_kind != "categorical_share"
+        or derived_metric.aggregation != "share"
+    ):
+        return list(filters), []
+
+    status_field = derived_metric.source_field_map.get("status_field")
+    if not status_field:
+        return list(filters), []
+
+    match_values = {
+        _normalize_selector(value)
+        for value in derived_metric.match_values
+        if _normalize_selector(value)
+    }
+    if not match_values:
+        return list(filters), []
+
+    sanitized: list[ReportFilterSelection] = []
+    removed = False
+    for filter_item in filters:
+        if filter_item.field_name != status_field or filter_item.operator not in {"equals", "in"}:
+            sanitized.append(filter_item)
+            continue
+        filter_values = {
+            _normalize_selector(value)
+            for value in filter_item.values
+            if _normalize_selector(value)
+        }
+        if filter_values and filter_values.issubset(match_values):
+            removed = True
+            continue
+        sanitized.append(filter_item)
+
+    if not removed:
+        return sanitized, []
+
+    return sanitized, [
+        (
+            f"Removed a redundant {_field_label(status_field).lower()} filter because "
+            f"derived metric '{derived_metric.title}' already defines the outcome condition."
+        )
+    ]
+
+
+def _strip_incompatible_provider_seen_filters(
+    filters: list[ReportFilterSelection],
+    derived_metric: DerivedMetricDefinition | None,
+) -> tuple[list[ReportFilterSelection], list[str]]:
+    if derived_metric is None or "provider_seen_time" not in derived_metric.required_roles:
+        return list(filters), []
+
+    lwbs_outcome_values = {"left without being seen", "lwbs"}
+    lwbs_flag_values = {"1", "true", "yes"}
+    sanitized: list[ReportFilterSelection] = []
+    removed_fields: list[str] = []
+
+    for filter_item in filters:
+        if filter_item.operator not in {"equals", "in"}:
+            sanitized.append(filter_item)
+            continue
+
+        normalized_field = _normalize_selector(filter_item.field_name).replace(" ", "_")
+        normalized_values = {
+            _normalize_selector(value)
+            for value in filter_item.values
+            if _normalize_selector(value)
+        }
+        if not normalized_values:
+            sanitized.append(filter_item)
+            continue
+
+        removes_all_provider_seen_rows = False
+        if normalized_field == "left_without_being_seen_flag":
+            removes_all_provider_seen_rows = normalized_values.issubset(lwbs_flag_values)
+        elif "disposition" in normalized_field or normalized_field.endswith("_status"):
+            removes_all_provider_seen_rows = normalized_values.issubset(lwbs_outcome_values)
+
+        if removes_all_provider_seen_rows:
+            removed_fields.append(filter_item.field_name)
+            continue
+
+        sanitized.append(filter_item)
+
+    if not removed_fields:
+        return sanitized, []
+
+    field_label = _field_label(removed_fields[0]).lower()
+    return sanitized, [
+        (
+            f"Removed an incompatible {field_label} filter because "
+            f"derived metric '{derived_metric.title}' excludes encounters without provider-seen timestamps."
+        )
+    ]
+
+
+def _sanitize_derived_metric_filters(
+    filters: list[ReportFilterSelection],
+    derived_metric: DerivedMetricDefinition | None,
+) -> tuple[list[ReportFilterSelection], list[str]]:
+    sanitized_filters = list(filters)
+    notes: list[str] = []
+    for sanitizer in (
+        _strip_duplicate_derived_share_filters,
+        _strip_incompatible_provider_seen_filters,
+    ):
+        sanitized_filters, sanitizer_notes = sanitizer(sanitized_filters, derived_metric)
+        notes.extend(sanitizer_notes)
+    return sanitized_filters, notes
+
+
+def _clean_storyboard_title(value: str | None, *, fallback: str | None = None) -> str:
+    text = str(value or fallback or "").strip()
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"[?!.;,:\s]+$", "", text)
+    if not text:
+        return "Section"
+    return text[:1].upper() + text[1:]
+
+
 def _fallback_blocks(
     *,
     request: ReportContractPlannerRequest,
@@ -2093,8 +2882,10 @@ def _fallback_blocks(
 ) -> list[StoryboardBlock]:
     segments = _split_prompt_into_requests(request.prompt)
     blocks: list[StoryboardBlock] = []
+    dimension_lookup = _candidate_lookup(request.candidate_dimensions)
     for index, segment in enumerate(segments, start=1):
-        segment_metric = _pick_derived_metric_for_segment(segment=segment, request=request)
+        boarding_hotspot = _is_boarding_hotspot_prompt(segment)
+        segment_metric = None if boarding_hotspot else _pick_derived_metric_for_segment(segment=segment, request=request)
         primary_measure = _pick_field_for_segment(
             segment=segment,
             request=request,
@@ -2106,11 +2897,22 @@ def _fallback_blocks(
             if draft.primary_metric_kind == "raw"
             else None
         ) or _default_metric_bundle(request)[2]
+        if boarding_hotspot:
+            primary_measure = (
+                _candidate_lookup(request.candidate_measures).get("boarding_minutes")
+                or primary_measure
+            )
         grouping_dimension = _pick_field_for_segment(
             segment=segment,
             request=request,
             field_kind="primary_dimension",
         ) or draft.primary_dimension or _default_dimension(request)
+        if boarding_hotspot:
+            grouping_dimension = (
+                dimension_lookup.get("facility")
+                or dimension_lookup.get("department")
+                or grouping_dimension
+            )
         time_field = _pick_field_for_segment(
             segment=segment,
             request=request,
@@ -2120,8 +2922,14 @@ def _fallback_blocks(
             if segment_metric is not None
             else draft.primary_time_field
         ) or _default_time_field(request)
+        if boarding_hotspot:
+            time_field = None
         breakout_dimension = None
-        if re.search(r"\bfor each\b|\bwithin each\b|\beach\b", segment, flags=re.IGNORECASE):
+        if re.search(
+            r"\bfor each\b|\bwithin each\b|\beach\b|\b(by|across|within|between|per)\b.*\band\b",
+            segment,
+            flags=re.IGNORECASE,
+        ):
             dimension_candidates = sorted(
                 [
                     field_name
@@ -2134,16 +2942,21 @@ def _fallback_blocks(
                 ),
             )
             breakout_dimension = dimension_candidates[0] if dimension_candidates else None
-        top_n = _top_n_from_text(segment)
+        if boarding_hotspot:
+            breakout_dimension = dimension_lookup.get("shift_bucket") or breakout_dimension
+        top_n = 5 if boarding_hotspot else _top_n_from_text(segment)
+        comparison_measure = (
+            _candidate_lookup(request.candidate_measures).get(ROW_COUNT_MEASURE)
+            if boarding_hotspot
+            else draft.comparison_measure if index == 1 and draft.primary_metric_kind == "raw" else None
+        )
         selection = report_visual_registry.resolve_visual_selection(
             preferred_kind=None,
             proposed_candidates=None,
             question=segment,
             metric_kind="derived" if segment_metric is not None else "raw",
             primary_measure=primary_measure,
-            comparison_measure=(
-                draft.comparison_measure if index == 1 and draft.primary_metric_kind == "raw" else None
-            ),
+            comparison_measure=comparison_measure,
             grouping_dimension=grouping_dimension,
             time_field=time_field,
             breakout_dimension=breakout_dimension,
@@ -2152,20 +2965,29 @@ def _fallback_blocks(
         blocks.append(
             StoryboardBlock(
                 block_id=f"block-{index}-{_slug(segment, str(index))}",
-                title=(segment_metric.title if segment_metric is not None else segment[:88]),
+                title=(
+                    "Boarding Delays by Facility and Shift"
+                    if boarding_hotspot
+                    else segment_metric.title
+                    if segment_metric is not None
+                    else _clean_storyboard_title(segment[:88], fallback=segment)
+                ),
                 question_answered=segment.rstrip("?") + ("?" if not segment.endswith("?") else ""),
                 metric_kind="derived" if segment_metric is not None else "raw",
                 metric_id=segment_metric.metric_id if segment_metric is not None else None,
                 formula_hint=segment_metric.formula_hint if segment_metric is not None else None,
                 unit=segment_metric.unit if segment_metric is not None else None,
                 primary_measure=primary_measure,
-                comparison_measure=(
-                    draft.comparison_measure if index == 1 and draft.primary_metric_kind == "raw" else None
-                ),
+                comparison_measure=comparison_measure,
                 grouping_dimension=grouping_dimension,
                 time_field=time_field,
                 breakout_dimension=breakout_dimension,
                 top_n=top_n,
+                filters=(
+                    [ReportFilterSelection(field_name=dimension_lookup["bed_request_flag"], operator="equals", values=["1"])]
+                    if boarding_hotspot and "bed_request_flag" in dimension_lookup
+                    else []
+                ),
                 recommended_visual=selection.selected_kind,
                 visual_candidates=selection.curated_candidates,
                 curated_validated_visuals=selection.curated_candidates,
@@ -2317,11 +3139,16 @@ def _validated_blocks(
             quality_notes.append(mismatch_reason)
         if unsupported_reason:
             quality_notes.append(unsupported_reason)
+        normalized_filters, filter_notes = _sanitize_derived_metric_filters(
+            block.filters,
+            derived_metric,
+        )
         if metric_kind == "derived" and derived_metric is not None:
             quality_notes.append(
                 f"Block {index} uses derived metric '{derived_metric.title}' ({derived_metric.formula_hint})."
             )
             quality_notes.extend(derived_metric.ambiguity_notes[:1])
+        quality_notes.extend(filter_notes)
         quality_notes.extend(
             note
             for note in (measure_note, comparison_note, dimension_note, time_note, breakout_note)
@@ -2343,6 +3170,7 @@ def _validated_blocks(
                     "grouping_dimension": grouping_dimension,
                     "time_field": time_field,
                     "breakout_dimension": breakout_dimension,
+                    "filters": normalized_filters,
                     "recommended_visual": selection.selected_kind,
                     "visual_candidates": selection.curated_candidates,
                     "curated_validated_visuals": selection.curated_candidates,
@@ -2930,6 +3758,8 @@ def _build_prompt(request: ReportContractPlannerRequest) -> tuple[str, str]:
         "Choose the strongest primary metric intent before choosing supporting sections.\n"
         "Decompose compound asks into multiple storyboard blocks when needed, but keep the report focused.\n"
         "Prefer the most decision-relevant sections first, not generic leadership filler.\n"
+        "Use semantic-object context, field synonyms, governed KPI definitions, NLQ exemplars, and ambiguity rules to improve grounding when available.\n"
+        "Respect PHI and sensitivity notes when selecting evidence fields, dimensions, or follow-up prompts.\n"
         "If the prompt is underspecified, return 'needs_input' with focused follow-up questions.\n"
         "If the ask cannot be answered safely from the provided fields and derived KPIs, return 'blocked'.\n"
         "If a field is not needed, return null for that field."
@@ -2959,7 +3789,7 @@ def _build_prompt(request: ReportContractPlannerRequest) -> tuple[str, str]:
                 {
                     "id": field_name,
                     "label": _field_label(field_name),
-                    "aliases": sorted(_field_aliases(field_name))[:6],
+                    "aliases": _field_aliases_for_request(request, field_name),
                 }
                 for field_name in request.candidate_measures
             ],
@@ -2968,7 +3798,7 @@ def _build_prompt(request: ReportContractPlannerRequest) -> tuple[str, str]:
                 {
                     "id": field_name,
                     "label": _field_label(field_name),
-                    "aliases": sorted(_field_aliases(field_name))[:6],
+                    "aliases": _field_aliases_for_request(request, field_name),
                 }
                 for field_name in request.candidate_dimensions
             ],
@@ -2977,11 +3807,17 @@ def _build_prompt(request: ReportContractPlannerRequest) -> tuple[str, str]:
                 {
                     "id": field_name,
                     "label": _field_label(field_name),
-                    "aliases": sorted(_field_aliases(field_name))[:6],
+                    "aliases": _field_aliases_for_request(request, field_name),
                 }
                 for field_name in request.candidate_time_fields
             ],
             "kpi_candidates": [candidate.model_dump(mode="json") for candidate in request.kpi_candidates[:8]],
+            "semantic_objects": [item.model_dump(mode="json") for item in request.semantic_objects[:10]],
+            "governed_kpis": [item.model_dump(mode="json") for item in request.governed_kpis[:12]],
+            "field_synonyms": {key: value[:8] for key, value in list(request.field_synonyms.items())[:20]},
+            "phi_policies": request.phi_policies,
+            "ambiguity_rules": request.ambiguity_rules[:10],
+            "nlq_examples": [item.model_dump(mode="json") for item in request.nlq_examples[:12]],
             "derived_metric_catalog": [
                 {
                     "metric_id": metric.metric_id,
@@ -3087,6 +3923,375 @@ def _build_prompt(request: ReportContractPlannerRequest) -> tuple[str, str]:
     return system_prompt, user_prompt
 
 
+def _compact_prompt_entry(payload: dict[str, object], keys: tuple[str, ...]) -> dict[str, object]:
+    return {key: payload[key] for key in keys if key in payload}
+
+
+def _compact_field_catalog(
+    request: ReportContractPlannerRequest,
+    field_names: list[str],
+    *,
+    limit: int,
+) -> list[dict[str, object]]:
+    return [
+        {
+            "id": field_name,
+            "aliases": _field_aliases_for_request(request, field_name)[:4],
+        }
+        for field_name in field_names[:limit]
+    ]
+
+
+def _compact_metric_catalog(
+    request: ReportContractPlannerRequest,
+    *,
+    limit: int,
+) -> list[dict[str, object]]:
+    return [
+        {
+            "metric_id": metric.metric_id,
+            "title": metric.title,
+            "formula_hint": metric.formula_hint,
+            "source_fields": metric.source_fields[:4],
+            "unit": metric.unit,
+            "aggregation": metric.aggregation,
+            "question_aliases": metric.question_aliases[:4],
+        }
+        for metric in request.derived_metrics[:limit]
+    ]
+
+
+def _compact_model_dump_list(
+    items: list[StrictModel],
+    *,
+    limit: int,
+    keys: tuple[str, ...],
+) -> list[dict[str, object]]:
+    return [
+        _compact_prompt_entry(item.model_dump(mode="json"), keys)
+        for item in items[:limit]
+    ]
+
+
+def _ollama_example_visuals() -> list[str]:
+    available = report_visual_registry.available_visual_kinds()
+    preferred = [kind for kind in ("scorecard", "line_chart", "horizontal_bar") if kind in available]
+    if preferred:
+        return preferred
+    return available[:3]
+
+
+def _tight_ollama_focus_guidance(request: ReportContractPlannerRequest) -> list[str]:
+    if _is_payer_balance_denial_prompt(request.prompt):
+        return [
+            "This is a payer balance and denial question.",
+            "Prefer bal_amt as the primary raw measure when available.",
+            "Prefer plan_name, insurance_type, payor, claim_status, or denial_flag as payer-facing dimensions.",
+            "Do not use record_count as the primary KPI for this question.",
+        ]
+    if _is_patient_segment_wait_prompt(request.prompt):
+        return [
+            "This is a patient-segment wait-time question.",
+            "Prefer avg_time_to_provider when available, otherwise use the strongest wait-duration measure.",
+            "Prefer patient-facing segment dimensions such as insurance, language, arrival mode, sex, or age band.",
+            "Do not drift into payer balance, charge, complaint-volume, or length-of-stay questions.",
+        ]
+    return []
+
+
+def _expand_ollama_contract_draft(
+    request: ReportContractPlannerRequest,
+    compact: OllamaReportContractDraftResult,
+) -> ReportContractDraftResult:
+    derived_metric = (
+        _find_derived_metric(compact.primary_metric_id, request)
+        if compact.primary_metric_kind == "derived" or compact.primary_metric_id
+        else None
+    )
+    recommended_archetype = compact.recommended_archetype or _default_archetype(
+        compact.analysis_type,
+        request.supported_archetypes or _supported_archetypes_for_request(request),
+    )
+    decision_summary = (
+        compact.decision_summary
+        or (
+            _default_decision_summary_for_metric(request, derived_metric)
+            if derived_metric is not None
+            else _default_decision_summary(request.prompt)
+        )
+    )
+    story_title = compact.story_title or _default_story_title(request, recommended_archetype, derived_metric)
+    return ReportContractDraftResult(
+        status=compact.status,
+        business_question=compact.business_question,
+        decision_summary=decision_summary,
+        story_title=story_title,
+        audience=compact.audience,
+        report_mode=compact.report_mode,
+        analysis_type=compact.analysis_type,
+        report_objective="Summarize the strongest grounded answer this dataset can support for the question.",
+        primary_metric_intent=(
+            f"Lead with {derived_metric.title.lower()} because it best answers the operator question."
+            if derived_metric is not None
+            else "Lead with the strongest validated raw metric for the question."
+        ),
+        section_priority_hints=[
+            "Lead with the strongest question-matched KPI first.",
+            "Add only the supporting sections that sharpen the decision.",
+        ],
+        recommended_archetype=recommended_archetype,
+        primary_metric_kind=compact.primary_metric_kind,
+        primary_metric_id=derived_metric.metric_id if derived_metric is not None else compact.primary_metric_id,
+        primary_formula_hint=derived_metric.formula_hint if derived_metric is not None else None,
+        primary_metric_unit=derived_metric.unit if derived_metric is not None else None,
+        primary_measure=compact.primary_measure,
+        primary_dimension=compact.primary_dimension,
+        primary_time_field=compact.primary_time_field,
+        what_i_heard=compact.what_i_heard,
+        what_will_be_built=compact.what_will_be_built,
+        blocks=[],
+        follow_up_questions=compact.follow_up_questions,
+        caveats=compact.caveats,
+        quality_notes=compact.quality_notes,
+    )
+
+
+def _expand_ollama_suggestion_batch(
+    request: ReportContractPlannerRequest,
+    compact: OllamaReportSuggestionBatchResult,
+    *,
+    desired_count: int,
+    excluded_questions: list[str] | None,
+) -> ReportSuggestionBatchResult:
+    batch = ReportSuggestionBatchResult(
+        status=compact.status,
+        notes=compact.notes,
+        suggestions=[
+            SuggestedReportQuestion(
+                question=item.question,
+                why_it_matters=item.why_it_matters,
+                primary_metric_kind=item.primary_metric_kind,
+                primary_metric_id=item.primary_metric_id,
+                primary_measure=item.primary_measure,
+                evidence_fields=item.evidence_fields,
+                evidence_metric_id=item.primary_metric_id if item.primary_metric_kind == "derived" else None,
+                grounding_confidence="high" if item.evidence_fields else "medium",
+                uses_derived_metric=item.primary_metric_kind == "derived",
+                suggested_visual_families=item.suggested_visual_families,
+                reportability_score=0.72,
+                default_decision_summary=item.default_decision_summary or _default_decision_summary(item.question),
+                default_story_title=item.default_story_title or _default_story_title(
+                    request,
+                    _default_archetype(item.default_analysis_type, request.supported_archetypes or _supported_archetypes_for_request(request)),
+                    _find_derived_metric(item.primary_metric_id, request) if item.primary_metric_kind == "derived" else None,
+                ),
+                default_analysis_type=item.default_analysis_type,
+                default_report_mode=item.default_report_mode,
+            )
+            for item in compact.suggestions
+        ],
+    )
+    return _validated_suggestion_batch(
+        request,
+        batch,
+        excluded_questions=excluded_questions,
+        desired_count=desired_count,
+    )
+
+
+def _build_ollama_contract_prompt(request: ReportContractPlannerRequest) -> tuple[str, str]:
+    default_metric_kind, default_derived_metric, default_measure, default_comparison = _default_metric_bundle(request)
+    default_dimension = _default_dimension(request)
+    default_time_field = _default_time_field(request)
+    analysis_type = _analysis_type_from_prompt(request.prompt)
+    supported_archetypes = request.supported_archetypes or _supported_archetypes_for_request(request)
+    recommended_archetype = _default_archetype(analysis_type, supported_archetypes)
+    decision_summary = (
+        _default_decision_summary_for_metric(request, default_derived_metric)
+        if default_derived_metric is not None
+        else _default_decision_summary(request.prompt)
+    )
+    example_visuals = _ollama_example_visuals()
+    example_primary_visual = example_visuals[0] if example_visuals else "scorecard"
+    example_response = {
+        "status": "draft",
+        "business_question": _default_business_question(request.prompt),
+        "decision_summary": decision_summary,
+        "story_title": _default_story_title(request, recommended_archetype, default_derived_metric),
+        "audience": _audience_from_prompt(request.prompt),
+        "report_mode": _report_mode_from_prompt(request.prompt),
+        "analysis_type": analysis_type,
+        "recommended_archetype": recommended_archetype,
+        "primary_metric_kind": default_metric_kind,
+        "primary_metric_id": default_derived_metric.metric_id if default_derived_metric is not None else None,
+        "primary_measure": default_measure,
+        "primary_dimension": default_dimension,
+        "primary_time_field": default_time_field,
+        "what_i_heard": [_default_business_question(request.prompt)],
+        "what_will_be_built": ["A focused report contract with one primary KPI and the minimum supporting sections."],
+        "follow_up_questions": [],
+        "caveats": [],
+        "quality_notes": ["Use only exact ids from the allowed field and metric lists."],
+    }
+    system_prompt = (
+        f"You are drafting a Module 3 report contract on a local Ollama runtime. Prompt kit version: {MODULE3_OLLAMA_CONTRACT_PROMPT_VERSION}.\n"
+        "Return JSON only.\n"
+        "Stay inside the allowed ids.\n"
+        "Use null instead of guessing.\n"
+        "Return the minimum contract fields needed for the deterministic planner to finish the storyboard.\n"
+        "Prefer one strong primary KPI and the fewest supporting cues needed.\n"
+        "If the ask is underspecified, return needs_input.\n"
+        "If the ask is unsupported by the allowed fields and metrics, return blocked."
+    )
+    user_prompt = json.dumps(
+        {
+            "prompt_kit_version": MODULE3_OLLAMA_CONTRACT_PROMPT_VERSION,
+            "task": "Draft a focused, mapping-ready report contract.",
+            "prompt": request.prompt,
+            "dataset": {
+                "name": request.dataset_name,
+                "resolved_domain": request.resolved_domain,
+                "resolved_entity": request.resolved_entity,
+                "row_meaning": request.row_meaning,
+                "grain": request.grain,
+            },
+            "working_layer_summary": request.working_layer_summary[:3],
+            "residual_risk_summary": request.residual_risk_summary[:3],
+            "allowed_fields": {
+                "measures": _compact_field_catalog(request, request.candidate_measures, limit=8),
+                "dimensions": _compact_field_catalog(request, request.candidate_dimensions, limit=8),
+                "time_fields": _compact_field_catalog(request, request.candidate_time_fields, limit=4),
+            },
+            "derived_metrics": _compact_metric_catalog(request, limit=6),
+            "semantic_hints": {
+                "governed_kpis": _compact_model_dump_list(
+                    request.governed_kpis,
+                    limit=6,
+                    keys=("metric_id", "title", "business_definition", "question_aliases"),
+                ),
+                "semantic_objects": _compact_model_dump_list(
+                    request.semantic_objects,
+                    limit=4,
+                    keys=("object_id", "title", "description", "field_ids"),
+                ),
+                "nlq_examples": _compact_model_dump_list(
+                    request.nlq_examples,
+                    limit=4,
+                    keys=("question", "resolved_metric_id", "resolved_fields"),
+                ),
+            },
+            "recommended_defaults": {
+                "primary_metric_kind": default_metric_kind,
+                "primary_metric_id": default_derived_metric.metric_id if default_derived_metric is not None else None,
+                "primary_measure": default_measure,
+                "primary_dimension": default_dimension,
+                "primary_time_field": default_time_field,
+                "recommended_archetype": recommended_archetype,
+            },
+            "focus_guidance": _tight_ollama_focus_guidance(request),
+            "response_rules": [
+                "Only use ids that appear in allowed_fields or derived_metrics.",
+                f"Use '{ROW_COUNT_MEASURE}' only for explicit count or volume questions.",
+                "Do not invent labels, sections, or business concepts outside the packet.",
+                "Keep what_i_heard and what_will_be_built to one or two short lines each.",
+                "Keep follow-up questions short and only ask them when the contract would materially improve.",
+            ],
+            "example_response": example_response,
+        },
+        separators=(",", ":"),
+    )
+    return system_prompt, user_prompt
+
+
+def _build_ollama_suggestion_prompt(
+    request: ReportContractPlannerRequest,
+    *,
+    desired_count: int,
+    excluded_questions: list[str] | None = None,
+    model_name: str | None = None,
+) -> tuple[str, str]:
+    excluded_questions = [item for item in (excluded_questions or []) if item.strip()]
+    qwen14_profile = _module3_ollama_is_qwen14(model_name)
+    effective_desired_count = _module3_ollama_effective_suggestion_count(desired_count, model_name)
+    example_visuals = _ollama_example_visuals()
+    example_response = {
+        "suggestions": [
+            {
+                "question": _default_business_question(request.prompt),
+                "why_it_matters": "This is grounded in the allowed metric and field packet.",
+                "primary_metric_kind": "derived" if request.derived_metrics else "raw",
+                "primary_metric_id": request.derived_metrics[0].metric_id if request.derived_metrics else None,
+                "primary_measure": request.candidate_measures[0] if request.candidate_measures else None,
+                "evidence_fields": request.safe_fields[:3],
+                "suggested_visual_families": example_visuals[:2],
+                "default_decision_summary": _default_decision_summary(request.prompt),
+                "default_story_title": _default_story_title(
+                    request,
+                    _default_archetype(_analysis_type_from_prompt(request.prompt), request.supported_archetypes or _supported_archetypes_for_request(request)),
+                    request.derived_metrics[0] if request.derived_metrics else None,
+                ),
+                "default_analysis_type": _analysis_type_from_prompt(request.prompt),
+                "default_report_mode": _report_mode_from_prompt(request.prompt),
+            }
+        ],
+        "notes": ["Use only exact ids from the packet."],
+    }
+    system_prompt = (
+        f"You are generating Module 3 report suggestions on a local Ollama runtime. Prompt kit version: {MODULE3_OLLAMA_SUGGESTION_PROMPT_VERSION}.\n"
+        "Return JSON only.\n"
+        "Use only exact ids from the allowed fields and derived metrics.\n"
+        "Keep suggestions diverse, but never invent unsupported concepts.\n"
+        "Prefer concise, mapping-ready questions over broad brainstorming.\n"
+        f"Return exactly {effective_desired_count} strong suggestions unless the packet safely supports fewer."
+    )
+    user_prompt = json.dumps(
+        {
+            "prompt_kit_version": MODULE3_OLLAMA_SUGGESTION_PROMPT_VERSION,
+            "task": "Generate focused report suggestions that can map directly into Define the report.",
+            "dataset": {
+                "name": request.dataset_name,
+                "resolved_domain": request.resolved_domain,
+                "resolved_entity": request.resolved_entity,
+                "row_meaning": request.row_meaning,
+                "grain": request.grain,
+            },
+            "allowed_fields": {
+                "safe_fields": request.safe_fields[: (8 if qwen14_profile else 12)],
+                "measures": _compact_field_catalog(request, request.candidate_measures, limit=(6 if qwen14_profile else 8)),
+                "dimensions": _compact_field_catalog(request, request.candidate_dimensions, limit=(6 if qwen14_profile else 8)),
+                "time_fields": _compact_field_catalog(request, request.candidate_time_fields, limit=(3 if qwen14_profile else 4)),
+            },
+            "derived_metrics": _compact_metric_catalog(request, limit=(4 if qwen14_profile else 6)),
+            "semantic_hints": {
+                "governed_kpis": _compact_model_dump_list(
+                    request.governed_kpis,
+                    limit=(4 if qwen14_profile else 6),
+                    keys=("metric_id", "title", "business_definition", "question_aliases"),
+                ),
+                "nlq_examples": _compact_model_dump_list(
+                    request.nlq_examples,
+                    limit=(3 if qwen14_profile else 4),
+                    keys=("question", "resolved_metric_id", "resolved_fields"),
+                ),
+                "ambiguity_rules": request.ambiguity_rules[: (4 if qwen14_profile else 6)],
+            },
+            "visual_library": example_visuals if qwen14_profile else report_visual_registry.available_visual_kinds(),
+            "excluded_questions": excluded_questions[: (6 if qwen14_profile else 8)],
+            "desired_count": effective_desired_count,
+            "focus_guidance": _tight_ollama_focus_guidance(request),
+            "response_rules": [
+                "Each suggestion must include a grounded question, why_it_matters, the primary metric choice, and a visual family.",
+                "Do not use row count as the hero answer for a non-count question.",
+                "Use evidence_fields only from safe_fields.",
+                f"Return exactly {effective_desired_count} strong suggestions unless the packet safely supports fewer.",
+            ],
+            "example_response": example_response,
+        },
+        separators=(",", ":"),
+    )
+    return system_prompt, user_prompt
+
+
 class OpenAIReportContractPlanner:
     provider_name = "openai"
 
@@ -3097,6 +4302,7 @@ class OpenAIReportContractPlanner:
         model_name: str | None = None,
         ollama_base_url: str | None = None,
         ollama_model: str | None = None,
+        allow_ollama_failover: bool | None = None,
     ) -> None:
         self.api_key = api_key or _env("OPENAI_API_KEY")
         self.model_name = model_name or _module3_openai_model()
@@ -3104,6 +4310,9 @@ class OpenAIReportContractPlanner:
         self.max_attempts = max(1, _int_env("MODULE3_OPENAI_RETRY_ATTEMPTS", 3))
         self.ollama_base_url = (ollama_base_url or _module3_ollama_base_url()).rstrip("/")
         self.ollama_model = ollama_model or _module3_ollama_model()
+        self.allow_ollama_failover = (
+            _module3_allow_ollama_fallback() if allow_ollama_failover is None else bool(allow_ollama_failover)
+        )
         self.runtime_retry_attempts = 0
         self.preferred_provider = self.provider_name
         self.preferred_model = self.model_name
@@ -3171,6 +4380,30 @@ class OpenAIReportContractPlanner:
         preferred_provider = getattr(self, "preferred_provider", self.provider_name)
         preferred_model = getattr(self, "preferred_model", self.model_name)
         prior_fallback_reason = getattr(self, "fallback_reason", None)
+        if not self.allow_ollama_failover:
+            combined_reason = _merge_reason(
+                prior_fallback_reason,
+                f"OpenAI {self.model_name} had a temporary outage after {retry_attempts} attempts. Ollama fallback was not confirmed for this launch.",
+            )
+            self._record_effective_runtime(
+                provider="openai",
+                model=self.model_name,
+                fallback_reason=combined_reason,
+                retry_hint=openai_retry_hint,
+                retry_attempts=retry_attempts,
+            )
+            raise self._transient_runtime_error(
+                "OpenAI had a temporary outage while drafting the report contract, and Ollama fallback is disabled for this launch.",
+                fallback_reason=combined_reason,
+                retry_hint=openai_retry_hint,
+                retry_attempts=retry_attempts,
+                detail=[
+                    f"Preferred runtime: {preferred_provider} / {preferred_model}.",
+                    f"OpenAI runtime failed transiently after {retry_attempts} attempts.",
+                    openai_issue,
+                    "Ollama fallback was not confirmed for Module 3 in this launch.",
+                ],
+            )
         probe = provider_runtime.probe_ollama_model(
             base_url=self.ollama_base_url,
             model_name=self.ollama_model,
@@ -3262,6 +4495,30 @@ class OpenAIReportContractPlanner:
         preferred_provider = getattr(self, "preferred_provider", self.provider_name)
         preferred_model = getattr(self, "preferred_model", self.model_name)
         prior_fallback_reason = getattr(self, "fallback_reason", None)
+        if not self.allow_ollama_failover:
+            combined_reason = _merge_reason(
+                prior_fallback_reason,
+                f"OpenAI {self.model_name} had a temporary outage while generating suggestions after {retry_attempts} attempts. Ollama fallback was not confirmed for this launch.",
+            )
+            self._record_effective_runtime(
+                provider="openai",
+                model=self.model_name,
+                fallback_reason=combined_reason,
+                retry_hint=openai_retry_hint,
+                retry_attempts=retry_attempts,
+            )
+            raise self._transient_runtime_error(
+                "OpenAI had a temporary outage while generating Module 3 suggestions, and Ollama fallback is disabled for this launch.",
+                fallback_reason=combined_reason,
+                retry_hint=openai_retry_hint,
+                retry_attempts=retry_attempts,
+                detail=[
+                    f"Preferred runtime: {preferred_provider} / {preferred_model}.",
+                    f"OpenAI runtime failed transiently after {retry_attempts} attempts.",
+                    openai_issue,
+                    "Ollama fallback was not confirmed for Module 3 in this launch.",
+                ],
+            )
         probe = provider_runtime.probe_ollama_model(
             base_url=self.ollama_base_url,
             model_name=self.ollama_model,
@@ -3343,7 +4600,7 @@ class OpenAIReportContractPlanner:
         return result.model_copy(update={"notes": list(dict.fromkeys([*result.notes, retry_hint]))[:12]})
 
     def draft_report_contract(self, request: ReportContractPlannerRequest) -> ReportContractDraftResult:
-        system_prompt, user_prompt = _build_prompt(request)
+        system_prompt, user_prompt = _build_ollama_contract_prompt(request)
         payload = {
             "model": self.model_name,
             "input": [
@@ -3447,7 +4704,7 @@ class OpenAIReportContractPlanner:
         excluded_questions: list[str] | None = None,
         desired_count: int = 4,
     ) -> ReportSuggestionBatchResult:
-        system_prompt, user_prompt = _build_suggestion_prompt(
+        system_prompt, user_prompt = _build_ollama_suggestion_prompt(
             request,
             excluded_questions=excluded_questions,
             desired_count=desired_count,
@@ -3587,37 +4844,62 @@ class OllamaReportContractPlanner:
             )
 
     def draft_report_contract(self, request: ReportContractPlannerRequest) -> ReportContractDraftResult:
-        system_prompt, user_prompt = _build_prompt(request)
-        payload = {
-            "model": self.model_name,
-            "stream": False,
-            "format": _response_schema(request),
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "options": {"temperature": 0, "num_predict": _module3_ollama_num_predict()},
-        }
+        system_prompt, user_prompt = _build_ollama_contract_prompt(request)
         endpoint = f"{self.base_url}/api/chat"
-        try:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
-                response = client.post(endpoint, json=payload)
-        except httpx.HTTPError as exc:
-            raise _provider_connectivity_error("Ollama", endpoint, exc) from exc
-        if response.status_code >= 400:
-            raise ReportContractPlannerRuntimeError(
-                f"Ollama report-contract request failed with {response.status_code}: {response.text.strip()}",
-                retry_hint="Confirm Ollama is healthy and the configured model is installed, then retry report-contract drafting.",
-                preferred_provider=getattr(self, "preferred_provider", self.provider_name),
-                preferred_model=getattr(self, "preferred_model", self.model_name),
-                effective_provider=getattr(self, "effective_provider", self.provider_name),
-                effective_model=getattr(self, "effective_model", self.model_name),
-                fallback_reason=getattr(self, "fallback_reason", None),
-            )
-        body = response.json()
-        raw_text = _extract_json_text(body)
-        result_json = _json_from_text(raw_text)
-        return ReportContractDraftResult.model_validate_json(result_json)
+        options = _module3_ollama_contract_options(self.model_name)
+        for attempt_index in range(2):
+            payload = {
+                "model": self.model_name,
+                "stream": False,
+                "keep_alive": ollama_keep_alive(),
+                "format": _ollama_contract_response_schema(request),
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "options": options,
+            }
+            try:
+                with httpx.Client(timeout=self.timeout_seconds) as client:
+                    response = client.post(endpoint, json=payload)
+            except httpx.HTTPError as exc:
+                raise _provider_connectivity_error("Ollama", endpoint, exc) from exc
+            if response.status_code >= 400:
+                raise ReportContractPlannerRuntimeError(
+                    f"Ollama report-contract request failed with {response.status_code}: {response.text.strip()}",
+                    retry_hint="Confirm Ollama is healthy and the configured model is installed, then retry report-contract drafting.",
+                    preferred_provider=getattr(self, "preferred_provider", self.provider_name),
+                    preferred_model=getattr(self, "preferred_model", self.model_name),
+                    effective_provider=getattr(self, "effective_provider", self.provider_name),
+                    effective_model=getattr(self, "effective_model", self.model_name),
+                    fallback_reason=getattr(self, "fallback_reason", None),
+                )
+            body = response.json()
+            try:
+                raw_text = _extract_json_text(body)
+                result_json = _json_from_text(raw_text)
+                try:
+                    compact_result = OllamaReportContractDraftResult.model_validate_json(result_json)
+                except ValidationError:
+                    return ReportContractDraftResult.model_validate_json(result_json)
+                return _expand_ollama_contract_draft(request, compact_result)
+            except (ValidationError, ValueError) as exc:
+                if attempt_index == 0:
+                    options = {
+                        **options,
+                        "num_predict": max(int(options["num_predict"]) + 180, int(options["num_predict"])),
+                        "num_ctx": max(int(options["num_ctx"]), 4096),
+                    }
+                    continue
+                raise ReportContractPlannerRuntimeError(
+                    f"Ollama report-contract response could not be validated: {exc}",
+                    retry_hint="Retry report-contract drafting after Ollama is responsive. If this persists, reduce prompt complexity or use the fallback question set.",
+                    preferred_provider=getattr(self, "preferred_provider", self.provider_name),
+                    preferred_model=getattr(self, "preferred_model", self.model_name),
+                    effective_provider=getattr(self, "effective_provider", self.provider_name),
+                    effective_model=getattr(self, "effective_model", self.model_name),
+                    fallback_reason=getattr(self, "fallback_reason", None),
+                ) from exc
 
     def generate_report_suggestions(
         self,
@@ -3626,47 +4908,80 @@ class OllamaReportContractPlanner:
         excluded_questions: list[str] | None = None,
         desired_count: int = 4,
     ) -> ReportSuggestionBatchResult:
-        system_prompt, user_prompt = _build_suggestion_prompt(
+        effective_desired_count = _module3_ollama_effective_suggestion_count(desired_count, self.model_name)
+        system_prompt, user_prompt = _build_ollama_suggestion_prompt(
             request,
             excluded_questions=excluded_questions,
-            desired_count=desired_count,
+            desired_count=effective_desired_count,
+            model_name=self.model_name,
         )
-        payload = {
-            "model": self.model_name,
-            "stream": False,
-            "format": _suggestion_response_schema(request, desired_count=desired_count),
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            "options": {"temperature": 0, "num_predict": _module3_ollama_num_predict()},
-        }
         endpoint = f"{self.base_url}/api/chat"
-        try:
-            with httpx.Client(timeout=self.timeout_seconds) as client:
-                response = client.post(endpoint, json=payload)
-        except httpx.HTTPError as exc:
-            raise _provider_connectivity_error("Ollama", endpoint, exc) from exc
-        if response.status_code >= 400:
-            raise ReportContractPlannerRuntimeError(
-                f"Ollama report-suggestion request failed with {response.status_code}: {response.text.strip()}",
-                retry_hint="Confirm Ollama is healthy and the configured model is installed, then retry question generation.",
-                preferred_provider=getattr(self, "preferred_provider", self.provider_name),
-                preferred_model=getattr(self, "preferred_model", self.model_name),
-                effective_provider=getattr(self, "effective_provider", self.provider_name),
-                effective_model=getattr(self, "effective_model", self.model_name),
-                fallback_reason=getattr(self, "fallback_reason", None),
-            )
-        body = response.json()
-        raw_text = _extract_json_text(body)
-        result_json = _json_from_text(raw_text)
-        result = ReportSuggestionBatchResult.model_validate_json(result_json)
-        return _validated_suggestion_batch(
-            request,
-            result,
-            excluded_questions=excluded_questions,
-            desired_count=desired_count,
-        )
+        options = _module3_ollama_suggestion_options(self.model_name)
+        for attempt_index in range(2):
+            payload = {
+                "model": self.model_name,
+                "stream": False,
+                "keep_alive": ollama_keep_alive(),
+                "format": _ollama_suggestion_response_schema(
+                    request,
+                    desired_count=effective_desired_count,
+                    model_name=self.model_name,
+                ),
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                "options": options,
+            }
+            try:
+                with httpx.Client(timeout=self.timeout_seconds) as client:
+                    response = client.post(endpoint, json=payload)
+            except httpx.HTTPError as exc:
+                raise _provider_connectivity_error("Ollama", endpoint, exc) from exc
+            if response.status_code >= 400:
+                raise ReportContractPlannerRuntimeError(
+                    f"Ollama report-suggestion request failed with {response.status_code}: {response.text.strip()}",
+                    retry_hint="Confirm Ollama is healthy and the configured model is installed, then retry question generation.",
+                    preferred_provider=getattr(self, "preferred_provider", self.provider_name),
+                    preferred_model=getattr(self, "preferred_model", self.model_name),
+                    effective_provider=getattr(self, "effective_provider", self.provider_name),
+                    effective_model=getattr(self, "effective_model", self.model_name),
+                    fallback_reason=getattr(self, "fallback_reason", None),
+                )
+            body = response.json()
+            try:
+                raw_text = _extract_json_text(body)
+                result_json = _json_from_text(raw_text)
+                try:
+                    compact_result = OllamaReportSuggestionBatchResult.model_validate_json(result_json)
+                except ValidationError:
+                    result = ReportSuggestionBatchResult.model_validate_json(result_json)
+                    return _validated_suggestion_batch(
+                        request,
+                        result,
+                        excluded_questions=excluded_questions,
+                        desired_count=effective_desired_count,
+                    )
+                return _expand_ollama_suggestion_batch(
+                    request,
+                    compact_result,
+                    excluded_questions=excluded_questions,
+                    desired_count=effective_desired_count,
+                )
+            except (ValidationError, ValueError) as exc:
+                if attempt_index == 0:
+                    options = {
+                        **options,
+                        "num_predict": max(int(options["num_predict"]) + 180, int(options["num_predict"])),
+                        "num_ctx": max(int(options["num_ctx"]), 4096),
+                    }
+                    continue
+                return fallback_report_suggestion_batch(
+                    request,
+                    excluded_questions=excluded_questions,
+                    desired_count=effective_desired_count,
+                    note="Ollama suggestion output was incomplete; using the deterministic suggestion set for this draft.",
+                )
 
 
 class FixtureReportContractPlanner:
@@ -3788,6 +5103,7 @@ def create_report_contract_planner_provider() -> ReportContractPlannerProvider:
         return FixtureReportContractPlanner()
 
     provider = (_env("MODULE3_LLM_PROVIDER") or DEFAULT_MODULE3_PROVIDER).lower()
+    allow_ollama_fallback = _module3_allow_ollama_fallback()
     resolution = provider_runtime.resolve_runtime(
         desired_provider=provider,
         desired_model=_module3_openai_model() if provider == "openai" else _module3_ollama_model(),
@@ -3798,6 +5114,8 @@ def create_report_contract_planner_provider() -> ReportContractPlannerProvider:
         ),
         ollama_base_url=_module3_ollama_base_url(),
         ollama_model=_module3_ollama_model(),
+        allow_ollama_fallback=allow_ollama_fallback,
+        allow_openai_fallback=_module3_allow_openai_fallback(),
     )
     if resolution.status == "blocked" or not resolution.effective_provider or not resolution.effective_model:
         error = ValueError(
@@ -3811,6 +5129,7 @@ def create_report_contract_planner_provider() -> ReportContractPlannerProvider:
             model_name=resolution.effective_model,
             ollama_base_url=_module3_ollama_base_url(),
             ollama_model=_module3_ollama_model(),
+            allow_ollama_failover=allow_ollama_fallback,
         )
     elif resolution.effective_provider == "ollama":
         planner = OllamaReportContractPlanner(

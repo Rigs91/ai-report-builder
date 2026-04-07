@@ -44,6 +44,8 @@ export type Notes = string[];
 export type ActualUsageByModule = ModuleAiUsageSummary[];
 export type ActualEstimatedCost = number | null;
 export type CostNotes = string[];
+export type SemanticPackSummary = string[];
+export type SemanticPackValidationSummary = string[];
 
 export interface AuditMethodologySummary {
   title?: Title;
@@ -81,10 +83,13 @@ export interface AuditMethodologySummary {
   module_provider_map?: ModuleProviderMap;
   module_model_map?: ModuleModelMap;
   module_fallback_reason_map?: ModuleFallbackReasonMap;
+  module_fallback_confirmed_map?: ModuleFallbackConfirmedMap;
   module_retry_hint_map?: ModuleRetryHintMap;
   actual_usage_by_module?: ActualUsageByModule;
   actual_estimated_cost?: ActualEstimatedCost;
   cost_notes?: CostNotes;
+  semantic_pack_summary?: SemanticPackSummary;
+  semantic_pack_validation_summary?: SemanticPackValidationSummary;
 }
 export interface DesiredModuleProviderMap {
   [k: string]: string;
@@ -100,6 +105,9 @@ export interface ModuleModelMap {
 }
 export interface ModuleFallbackReasonMap {
   [k: string]: string;
+}
+export interface ModuleFallbackConfirmedMap {
+  [k: string]: boolean;
 }
 export interface ModuleRetryHintMap {
   [k: string]: string;

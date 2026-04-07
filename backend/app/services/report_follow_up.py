@@ -51,7 +51,7 @@ from app.services import (
     report_quality,
     report_visual_registry,
 )
-from app.services.ai_runtime import estimate_openai_cost_usd, extract_openai_usage
+from app.services.ai_runtime import estimate_openai_cost_usd, extract_openai_usage, launcher_module_is_locked_to_ollama
 
 DEFAULT_MODULE4_FOLLOW_UP_PROVIDER = "openai"
 DEFAULT_MODULE4_FOLLOW_UP_OPENAI_MODEL = "gpt-5.4"
@@ -221,6 +221,7 @@ class FollowUpAnswerResult:
     answer: str
     provider: str | None = None
     model: str | None = None
+    provider_note: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
     total_tokens: int | None = None
@@ -296,6 +297,7 @@ def _turn_from_packet(question: str, packet: FollowUpAnswerPacket, answer: Follo
         suggested_actions=_suggested_actions(packet),
         provider=answer.provider,
         model=answer.model,
+        provider_note=answer.provider_note,
         input_tokens=answer.input_tokens,
         output_tokens=answer.output_tokens,
         total_tokens=answer.total_tokens,
@@ -480,6 +482,9 @@ class DeterministicReportFollowUpProvider:
     provider_name = "deterministic"
     model_name = "rule-bounded"
 
+    def __init__(self, *, provider_note: str | None = None) -> None:
+        self.provider_note = provider_note
+
     def answer(self, packet: FollowUpAnswerPacket) -> FollowUpAnswerResult:
         lead = packet.summary_points[0] if packet.summary_points else None
         fact = packet.key_facts[0] if packet.key_facts else None
@@ -523,7 +528,12 @@ class DeterministicReportFollowUpProvider:
                 answer = f"{answer} {path_note}"
         if caveat and packet.outcome in {"answered_from_report", "answered_from_dataset"}:
             answer = f"{answer} Caveat: {caveat}"
-        return FollowUpAnswerResult(answer=answer, provider=self.provider_name, model=self.model_name)
+        return FollowUpAnswerResult(
+            answer=answer,
+            provider=self.provider_name,
+            model=self.model_name,
+            provider_note=self.provider_note,
+        )
 
 
 class FixtureReportFollowUpProvider(DeterministicReportFollowUpProvider):
@@ -627,6 +637,10 @@ def create_report_follow_up_provider() -> ReportFollowUpProvider:
     if provider == "deterministic":
         return DeterministicReportFollowUpProvider()
 
+    allow_openai_fallback = provider_runtime.env_flag(
+        "MODULE4_FOLLOW_UP_ALLOW_OPENAI_FALLBACK",
+        not launcher_module_is_locked_to_ollama("module4"),
+    )
     resolution = provider_runtime.resolve_runtime(
         desired_provider="openai" if provider == "auto" else provider,
         desired_model=_module4_follow_up_openai_model() if provider in {"openai", "auto"} else _module4_follow_up_ollama_model(),
@@ -637,9 +651,15 @@ def create_report_follow_up_provider() -> ReportFollowUpProvider:
         ),
         ollama_base_url=_env("OLLAMA_BASE_URL"),
         ollama_model=_module4_follow_up_ollama_model(),
+        allow_openai_fallback=allow_openai_fallback,
     )
     if resolution.status == "blocked" or not resolution.effective_provider or not resolution.effective_model:
-        return DeterministicReportFollowUpProvider()
+        note = (
+            resolution.retry_hint
+            or resolution.fallback_reason
+            or "A live follow-up provider was unavailable, so Ask / Explore used the deterministic fallback path."
+        )
+        return DeterministicReportFollowUpProvider(provider_note=note)
     if resolution.effective_provider == "openai":
         return OpenAiReportFollowUpProvider(model_name=resolution.effective_model)
     return OllamaReportFollowUpProvider(
@@ -663,7 +683,125 @@ def _is_report_context_question(question: str) -> bool:
     if any(re.search(pattern, normalized) for pattern in REPORT_CONTEXT_PATTERNS):
         return True
     return normalized.startswith(("why ", "what ", "how ", "which ")) and any(
-        token in normalized for token in ("report", "finding", "takeaway", "caveat", "trust", "recommend")
+        token in normalized for token in ("report", "finding", "takeaway", "caveat", "trust", "recommend", "chart", "section", "visual")
+    )
+
+
+def _is_explicit_visual_edit_request(question: str) -> bool:
+    normalized = _normalize(question)
+    if _extract_visual_kind(question) is not None:
+        return True
+    if not any(token in normalized for token in ("visual", "chart", "plot", "graph", "visualization")):
+        return False
+    return any(
+        re.search(pattern, normalized)
+        for pattern in (
+            r"\bchange\b",
+            r"\bswitch\b",
+            r"\bmake\b",
+            r"\bturn\b",
+            r"\bupdate\b",
+            r"\bset\b",
+            r"\buse\b",
+        )
+    )
+
+
+def _is_explicit_report_mode_edit_request(question: str) -> bool:
+    normalized = _normalize(question)
+    if not any(keyword in normalized for keyword in REPORT_MODE_KEYWORDS):
+        return False
+    return any(
+        re.search(pattern, normalized)
+        for pattern in (
+            r"\bchange\b",
+            r"\bswitch\b",
+            r"\bmake\b",
+            r"\bturn\b",
+            r"\bupdate\b",
+            r"\bset\b",
+        )
+    )
+
+
+def _is_explicit_structure_edit_request(question: str) -> bool:
+    normalized = _normalize(question)
+    structure_scope = any(token in normalized for token in ("section", "part", "storyboard", "report"))
+    if not structure_scope:
+        return False
+    return any(
+        re.search(pattern, normalized)
+        for pattern in (
+            r"\badd\b",
+            r"\bremove\b",
+            r"\bmove\b",
+            r"\breorder\b",
+            r"\brename\b",
+            r"\bretitle\b",
+            r"\blonger\b",
+            r"\bshorter\b",
+        )
+    )
+
+
+def _is_explicit_grouping_or_metric_edit_request(question: str, semantic_model: SemanticModel) -> bool:
+    normalized = _normalize(question)
+    edit_signals = any(
+        token in normalized
+        for token in (
+            "group by",
+            "regroup",
+            "break out by",
+            "segment by",
+            "slice by",
+            "focus on",
+            "instead",
+        )
+    ) or any(
+        re.search(pattern, normalized)
+        for pattern in (
+            r"\bchange\b",
+            r"\bswitch\b",
+            r"\breplace\b",
+            r"\bupdate\b",
+            r"\buse\b",
+        )
+    )
+    if not edit_signals:
+        return False
+    if _find_named_value(question, [field.name for field in semantic_model.dimensions]) is not None:
+        return True
+    if _find_named_value(question, [field.name for field in semantic_model.measures]) is not None:
+        return True
+    return any(token in normalized for token in ("group by", "regroup", "break out by", "segment by", "slice by"))
+
+
+def _is_explicit_narrative_edit_request(question: str) -> bool:
+    normalized = _normalize(question)
+    if not any(re.search(pattern, normalized) for pattern in NARRATIVE_TONE_PATTERNS):
+        return False
+    return any(
+        re.search(pattern, normalized)
+        for pattern in (
+            r"\bmake\b",
+            r"\btighten\b",
+            r"\brewrite\b",
+            r"\bchange\b",
+            r"\bupdate\b",
+        )
+    )
+
+
+def _is_explicit_edit_request(question: str, semantic_model: SemanticModel) -> bool:
+    return any(
+        (
+            _is_revision_request(question),
+            _is_explicit_visual_edit_request(question),
+            _is_explicit_report_mode_edit_request(question),
+            _is_explicit_structure_edit_request(question),
+            _is_explicit_grouping_or_metric_edit_request(question, semantic_model),
+            _is_explicit_narrative_edit_request(question),
+        )
     )
 
 
@@ -2090,7 +2228,11 @@ def _render_answer(packet: FollowUpAnswerPacket) -> FollowUpAnswerResult:
     try:
         return provider.answer(packet)
     except Exception:
-        return DeterministicReportFollowUpProvider().answer(packet)
+        note = (
+            f"{provider.provider_name.capitalize()} follow-up generation failed for this turn, "
+            "so Ask / Explore fell back to the deterministic answer path."
+        )
+        return DeterministicReportFollowUpProvider(provider_note=note).answer(packet)
 
 
 def _actionable_edit_turn(
@@ -2310,26 +2452,29 @@ def answer_follow_up(
     if not trimmed_question:
         raise ValueError("A follow-up question is required.")
 
-    actionable_turn = _actionable_edit_turn(
-        question=trimmed_question,
-        snapshot=snapshot,
-        semantic_model=semantic_model,
-    )
-    if actionable_turn is not None:
-        proposal = actionable_turn.edit_proposal
-        if proposal is not None and _is_hard_revision_request(trimmed_question):
-            if proposal.intent in {"change_grouping", "change_metric", "change_time_grain", "change_focus"}:
-                actionable_turn = None
-        if actionable_turn is not None:
-            return actionable_turn
-
-    if _is_revision_request(trimmed_question):
-        packet = _revision_packet(
-            trimmed_question,
-            snapshot,
-            "The wording of this ask implies a report change rather than a pure follow-up answer.",
+    if _is_explicit_edit_request(trimmed_question, semantic_model):
+        actionable_turn = _actionable_edit_turn(
+            question=trimmed_question,
+            snapshot=snapshot,
+            semantic_model=semantic_model,
         )
-    elif _is_report_context_question(trimmed_question):
+        if actionable_turn is not None:
+            proposal = actionable_turn.edit_proposal
+            if proposal is not None and _is_hard_revision_request(trimmed_question):
+                if proposal.intent in {"change_grouping", "change_metric", "change_time_grain", "change_focus"}:
+                    actionable_turn = None
+            if actionable_turn is not None:
+                return actionable_turn
+        if _is_revision_request(trimmed_question):
+            packet = _revision_packet(
+                trimmed_question,
+                snapshot,
+                "The wording of this ask implies a report change rather than a pure follow-up answer.",
+            )
+            answer = _render_answer(packet)
+            return _turn_from_packet(trimmed_question, packet, answer)
+
+    if _is_report_context_question(trimmed_question):
         packet = _summaries_from_report(snapshot).model_copy(update={"question": trimmed_question})
     else:
         packet = _bounded_dataset_packet(
@@ -2341,6 +2486,12 @@ def answer_follow_up(
             dataframe_loader=dataframe_loader,
             contract_request_builder=contract_request_builder,
         )
+        if packet.outcome == "unsupported" and _is_revision_request(trimmed_question):
+            packet = _revision_packet(
+                trimmed_question,
+                snapshot,
+                "The ask could not be answered safely inline, so it should be promoted into an explicit report revision.",
+            )
 
     answer = _render_answer(packet)
     return _turn_from_packet(trimmed_question, packet, answer)

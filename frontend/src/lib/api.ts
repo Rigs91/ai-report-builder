@@ -119,6 +119,17 @@ export async function uploadDataset(sessionId: string, file: File): Promise<Sess
   );
 }
 
+export async function uploadSemanticPack(sessionId: string, file: File): Promise<SessionSnapshot> {
+  const formData = new FormData();
+  formData.append("file", file);
+  return parseResponse(
+    await fetch(`${API_BASE_URL}/api/sessions/${sessionId}/semantic-pack/upload`, {
+      method: "POST",
+      body: formData,
+    }),
+  );
+}
+
 export async function loadDemoDataset(sessionId: string, slug: string): Promise<SessionSnapshot> {
   return parseResponse(
     await fetch(`${API_BASE_URL}/api/sessions/${sessionId}/load-demo/${slug}`, {

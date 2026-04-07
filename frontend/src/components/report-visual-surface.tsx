@@ -524,12 +524,18 @@ function KpiSurface({ visual, rows }: { visual: ComputedVisualData; rows: Record
   }
   const primaryRow = rows[0];
   const actualValue = toNumber(primaryRow.Actual) ?? 0;
-  const targetValue = toNumber(primaryRow[visual.target_key ?? "Target"]) ?? 0;
-  const lowerBound = toNumber(primaryRow[visual.lower_bound_key ?? "Lower Bound"]) ?? 0;
-  const upperBound = toNumber(primaryRow[visual.upper_bound_key ?? "Upper Bound"]) ?? 0;
+  const targetValue = toNumber(primaryRow[visual.target_key ?? "Target"]);
+  const lowerBound = toNumber(primaryRow[visual.lower_bound_key ?? "Lower Bound"]);
+  const upperBound = toNumber(primaryRow[visual.upper_bound_key ?? "Upper Bound"]);
   const variance = toNumber(primaryRow.Variance);
+  const hasBenchmark = targetValue != null || lowerBound != null || upperBound != null;
   const progress = targetValue ? Math.max(0, Math.min(100, (actualValue / targetValue) * 100)) : 0;
-  const statusTone = actualValue >= lowerBound && (upperBound === 0 || actualValue <= upperBound) ? "accent" : "warning";
+  const statusTone =
+    hasBenchmark && lowerBound != null && upperBound != null
+      ? actualValue >= lowerBound && actualValue <= upperBound
+        ? "accent"
+        : "warning"
+      : "accent";
 
   if (normalizeVisualKind(visual.kind) === "multi_kpi_panel") {
     const cards = rows.slice(0, 4);
@@ -550,21 +556,21 @@ function KpiSurface({ visual, rows }: { visual: ComputedVisualData; rows: Record
     <div className="space-y-4 rounded-[18px] border border-line bg-white p-5">
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={statusTone}>Actual {formatCellValue(actualValue)}</Badge>
-        {targetValue ? <Badge tone="neutral">Target {formatCellValue(targetValue)}</Badge> : null}
+        {targetValue != null ? <Badge tone="neutral">Target {formatCellValue(targetValue)}</Badge> : null}
         {variance != null ? <Badge tone={variance >= 0 ? "accent" : "warning"}>{variance >= 0 ? "Above target" : "Below target"} {formatCellValue(Math.abs(variance))}</Badge> : null}
       </div>
       <div>
         <p className="text-xs uppercase tracking-[0.14em] text-muted">{formatCellValue(primaryRow.label ?? "Metric")}</p>
         <p className="mt-2 text-3xl font-semibold text-foreground">{formatCellValue(actualValue)}</p>
       </div>
-      {["progress_bar", "bullet_chart", "kpi_variance", "traffic_light", "kpi_card", "kpi_trend"].includes(normalizeVisualKind(visual.kind)) ? (
+      {hasBenchmark && ["progress_bar", "bullet_chart", "kpi_variance", "traffic_light", "kpi_card", "kpi_trend"].includes(normalizeVisualKind(visual.kind)) ? (
         <div className="space-y-2">
           <div className="h-3 overflow-hidden rounded-full bg-surface">
             <div className={`h-full rounded-full ${statusTone === "accent" ? "bg-accent" : "bg-amber-600"}`} style={{ width: `${progress}%` }} />
           </div>
           <div className="flex flex-wrap gap-3 text-xs text-muted">
-            <span>Lower bound: {formatCellValue(lowerBound)}</span>
-            <span>Upper bound: {formatCellValue(upperBound)}</span>
+            {lowerBound != null ? <span>Lower bound: {formatCellValue(lowerBound)}</span> : null}
+            {upperBound != null ? <span>Upper bound: {formatCellValue(upperBound)}</span> : null}
           </div>
         </div>
       ) : null}
@@ -651,6 +657,11 @@ export function ReportVisualSurface({ visuals }: { visuals: ComputedVisualData[]
     }
     return rows.slice(0, resolvedTopN);
   }, [normalizedKind, resolvedTopN, rows]);
+  const showTableFallback =
+    !KPI_KINDS.has(normalizedKind) &&
+    visibleRows.length > 0 &&
+    (renderState === "failed" || renderState === "unsupported");
+  const effectiveViewMode: ViewMode = showTableFallback ? "table" : resolvedViewMode;
 
   useEffect(() => {
     const updateRenderState = (nextState: RenderState, nextDetail = "") => {
@@ -774,12 +785,12 @@ export function ReportVisualSurface({ visuals }: { visuals: ComputedVisualData[]
         {supportsTableToggle ? (
           <div className="inline-flex rounded-full border border-line bg-white p-1">
             {supportsChartView ? (
-              <Button
-                type="button"
-                variant={resolvedViewMode === "chart" ? "primary" : "ghost"}
-                className="px-3 py-2 text-xs"
-                onClick={() => setViewMode("chart")}
-                disabled={KPI_KINDS.has(normalizedKind)}
+                <Button
+                  type="button"
+                  variant={effectiveViewMode === "chart" ? "primary" : "ghost"}
+                  className="px-3 py-2 text-xs"
+                  onClick={() => setViewMode("chart")}
+                  disabled={KPI_KINDS.has(normalizedKind)}
                 data-testid="visual-view-chart"
               >
                 <BarChart3 className="mr-2 h-4 w-4" />
@@ -788,7 +799,7 @@ export function ReportVisualSurface({ visuals }: { visuals: ComputedVisualData[]
             ) : null}
             <Button
               type="button"
-              variant={resolvedViewMode === "table" ? "primary" : "ghost"}
+              variant={effectiveViewMode === "table" ? "primary" : "ghost"}
               className="px-3 py-2 text-xs"
               onClick={() => setViewMode("table")}
               data-testid="visual-view-table"
@@ -828,8 +839,20 @@ export function ReportVisualSurface({ visuals }: { visuals: ComputedVisualData[]
         ) : null}
       </div>
 
-      {resolvedViewMode === "table" ? (
-        <VisualTable rows={visibleRows} />
+      {effectiveViewMode === "table" ? (
+        <div className="space-y-3">
+          {showTableFallback ? (
+            <VisualErrorState
+              title="Showing table fallback"
+              detail={
+                renderDetail
+                || "The chart renderer could not draw this section cleanly, so the tabular payload is shown instead."
+              }
+              tone="neutral"
+            />
+          ) : null}
+          <VisualTable rows={visibleRows} />
+        </div>
       ) : KPI_KINDS.has(normalizedKind) ? (
         <KpiSurface visual={visual} rows={visibleRows} />
       ) : (
@@ -840,17 +863,17 @@ export function ReportVisualSurface({ visuals }: { visuals: ComputedVisualData[]
             data-testid="visual-chart-shell"
           />
           {renderState === "loading" ? <p className="text-sm text-muted">Rendering visual...</p> : null}
-          {renderState === "failed" ? (
-            <>
-              <VisualErrorState title="Visual rendering failed" detail={renderDetail || "The chart data was present, but the renderer could not draw this visual."} />
-              <VisualTable rows={visibleRows.slice(0, Math.min(visibleRows.length, 8))} />
-            </>
+          {renderState === "failed" && !showTableFallback ? (
+            <VisualErrorState
+              title="Visual rendering failed"
+              detail={renderDetail || "The chart data was present, but the renderer could not draw this visual."}
+            />
           ) : null}
-          {renderState === "unsupported" ? (
-            <>
-              <VisualErrorState title="Visual renderer unavailable" detail={renderDetail || "This visual kind does not have a live renderer yet."} />
-              <VisualTable rows={visibleRows.slice(0, Math.min(visibleRows.length, 8))} />
-            </>
+          {renderState === "unsupported" && !showTableFallback ? (
+            <VisualErrorState
+              title="Visual renderer unavailable"
+              detail={renderDetail || "This visual kind does not have a live renderer yet."}
+            />
           ) : null}
         </div>
       )}

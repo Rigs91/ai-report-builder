@@ -49,6 +49,18 @@ def _env(name: str) -> str | None:
     return value.strip() if value and value.strip() else None
 
 
+def env_flag(name: str, default: bool = False) -> bool:
+    value = _env(name)
+    if value is None:
+        return default
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    return default
+
+
 def normalize_provider(value: str | None, *, default: str) -> str:
     normalized = (value or default).strip().lower()
     if normalized not in {"openai", "ollama"}:
@@ -302,12 +314,37 @@ def probe_ollama_model(
                 available=False,
                 issue_kind="model_denied",
                 message=f"Ollama model '{model_name}' is not installed. Available models: [{', '.join(installed_names)}]",
-                retry_hint="Install phi4:14b or run scripts/setup-ollama-backup.ps1, then retry.",
+                retry_hint="Install the configured Ollama model or run scripts/setup-ollama-backup.ps1, then retry.",
             )
 
     if use_cache:
         _OLLAMA_PROBE_CACHE[cache_key] = probe
     return probe
+
+
+def unload_ollama_model(
+    *,
+    base_url: str | None,
+    model_name: str | None,
+    timeout_seconds: float = 10.0,
+) -> bool:
+    if not base_url or not model_name:
+        return False
+
+    endpoint = f"{base_url.rstrip('/')}/api/generate"
+    try:
+        with httpx.Client(timeout=timeout_seconds) as client:
+            response = client.post(
+                endpoint,
+                json={
+                    "model": model_name,
+                    "keep_alive": 0,
+                },
+            )
+            response.raise_for_status()
+    except httpx.HTTPError:
+        return False
+    return True
 
 
 def default_ollama_base_url(*names: str) -> str | None:
@@ -327,6 +364,7 @@ def resolve_runtime(
     ollama_base_url: str | None,
     ollama_model: str | None,
     allow_ollama_fallback: bool = True,
+    allow_openai_fallback: bool = True,
 ) -> ProviderRuntimeResolution:
     provider = normalize_provider(desired_provider, default="openai")
     desired_model = desired_model.strip() if desired_model else None
@@ -395,6 +433,20 @@ def resolve_runtime(
             effective_model=ollama_model,
             status="ready",
             compatibility_status="ready",
+        )
+
+    if not allow_openai_fallback:
+        blocked_reason = ollama_probe.message or "Ollama is unavailable."
+        retry_hint = ollama_probe.retry_hint or "Confirm the local Ollama runtime and requested model are available, then retry."
+        return ProviderRuntimeResolution(
+            desired_provider=provider,
+            desired_model=desired_model or ollama_model,
+            effective_provider=None,
+            effective_model=None,
+            status="blocked",
+            compatibility_status="blocked",
+            fallback_reason=blocked_reason,
+            retry_hint=retry_hint,
         )
 
     last_openai_probe = None

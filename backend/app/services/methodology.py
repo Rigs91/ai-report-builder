@@ -21,6 +21,7 @@ from app.models.contracts import (
     ReportStoryboard,
     RenderedReport,
     ResidualRiskSummary,
+    SemanticPack,
     SemanticModel,
     TransformationLogEntry,
     WorkingLayerSummary,
@@ -38,6 +39,7 @@ def build_methodology_summary(
     working_layer_summary: WorkingLayerSummary | None,
     residual_risk_summary: ResidualRiskSummary | None,
     modeling_readiness: ReadinessDecision | None,
+    semantic_pack: SemanticPack | None,
     semantic_model: SemanticModel | None,
     report_contract: ReportContract | None = None,
     report_intent: ReportIntent | None = None,
@@ -66,6 +68,8 @@ def build_methodology_summary(
     export_summary: list[str] = []
     evaluation_summary: list[str] = []
     report_qc_summary: list[str] = []
+    semantic_pack_summary: list[str] = []
+    semantic_pack_validation_summary: list[str] = []
     metric_definitions: list[str] = []
     formula_drilldown: list[str] = []
     render_highlights: list[str] = []
@@ -77,6 +81,7 @@ def build_methodology_summary(
     module_provider_map = dict(ai_runtime_metadata.module_provider_map) if ai_runtime_metadata else {}
     module_model_map = dict(ai_runtime_metadata.module_model_map) if ai_runtime_metadata else {}
     module_fallback_reason_map = dict(ai_runtime_metadata.module_fallback_reason_map) if ai_runtime_metadata else {}
+    module_fallback_confirmed_map = dict(ai_runtime_metadata.module_fallback_confirmed_map) if ai_runtime_metadata else {}
     module_retry_hint_map = dict(ai_runtime_metadata.module_retry_hint_map) if ai_runtime_metadata else {}
     actual_usage_by_module = list(ai_runtime_metadata.actual_usage_by_module) if ai_runtime_metadata else []
     actual_estimated_cost = ai_runtime_metadata.actual_estimated_cost if ai_runtime_metadata else None
@@ -176,6 +181,22 @@ def build_methodology_summary(
                 else "Working layer currently has no restricted fields."
             ]
         )
+
+    if semantic_pack:
+        semantic_pack_summary = [
+            f"Semantic pack attached: {semantic_pack.workbook_name}.",
+            f"Workbook version: {semantic_pack.workbook_version}.",
+            f"Governed catalog counts: {len(semantic_pack.field_definitions)} fields, {len(semantic_pack.semantic_objects)} objects, {len(semantic_pack.governed_kpis)} KPIs, {len(semantic_pack.nlq_examples)} NLQ examples.",
+            *(
+                [f"Workbook notes include: {', '.join(list(semantic_pack.workbook_notes)[:4])}."]
+                if semantic_pack.workbook_notes
+                else []
+            ),
+        ]
+        semantic_pack_validation_summary = [
+            f"{item.severity.upper()}: {item.message}"
+            for item in semantic_pack.validation_issues[:8]
+        ]
 
     if residual_risk_summary:
         caveats.extend(residual_risk_summary.summary[:2])
@@ -454,8 +475,11 @@ def build_methodology_summary(
         module_provider_map=module_provider_map,
         module_model_map=module_model_map,
         module_fallback_reason_map=module_fallback_reason_map,
+        module_fallback_confirmed_map=module_fallback_confirmed_map,
         module_retry_hint_map=module_retry_hint_map,
         actual_usage_by_module=actual_usage_by_module,
         actual_estimated_cost=actual_estimated_cost,
         cost_notes=cost_notes[:8],
+        semantic_pack_summary=semantic_pack_summary,
+        semantic_pack_validation_summary=semantic_pack_validation_summary,
     )

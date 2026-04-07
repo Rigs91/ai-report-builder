@@ -139,7 +139,14 @@ export type SourceFields = string[];
 export type MatchValues = string[];
 export type Aggregation = "count" | "sum" | "average" | "median" | "share";
 export type FormulaKind =
-  | ("datetime_diff_minutes" | "datetime_diff_hours" | "numeric_difference" | "non_null_rate" | "categorical_share")
+  | (
+      | "datetime_diff_minutes"
+      | "datetime_diff_hours"
+      | "numeric_difference"
+      | "numeric_greater_than_share"
+      | "non_null_rate"
+      | "categorical_share"
+    )
   | null;
 export type Formula = string | null;
 export type Unit = string | null;

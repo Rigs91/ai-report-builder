@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flexRender, getCoreRowModel, type ColumnDef, useReactTable } from "@tanstack/react-table";
 import {
   AlertTriangle,
@@ -204,6 +204,41 @@ function dedupeVisualKinds(kinds: Array<string | null | undefined>, current?: st
   return ordered;
 }
 
+function buildDraftStoryboardBlock(prompt: string, blocks: StoryboardBlock[]): StoryboardBlock {
+  const seed = blocks[blocks.length - 1] ?? blocks[0] ?? null;
+  const nextOrdinal = blocks.length + 1;
+  const normalizedPrompt = prompt.replace(/\s+/g, " ").trim();
+  const compactTitle = normalizedPrompt
+    .replace(/^promote to new section[:\s-]*/i, "")
+    .replace(/^add (?:a|another|new)\s+section[:\s-]*/i, "")
+    .trim();
+  const title = compactTitle ? sentenceCase(compactTitle.slice(0, 72)) : `Follow-up section ${nextOrdinal}`;
+  return {
+    block_id: `follow-up-section-${Date.now()}-${nextOrdinal}`,
+    title,
+    question_answered: normalizedPrompt || `What should Section ${nextOrdinal} answer?`,
+    metric_kind: seed?.metric_kind ?? "raw",
+    metric_id: seed?.metric_id ?? null,
+    formula_hint: seed?.formula_hint ?? null,
+    unit: seed?.unit ?? null,
+    primary_measure: seed?.primary_measure ?? "record_count",
+    comparison_measure: seed?.comparison_measure ?? null,
+    preferred_aggregation: seed?.preferred_aggregation ?? undefined,
+    grouping_dimension: seed?.grouping_dimension ?? null,
+    time_field: seed?.time_field ?? null,
+    breakout_dimension: seed?.breakout_dimension ?? null,
+    top_n: seed?.top_n ?? 5,
+    filters: [],
+    recommended_visual: seed?.recommended_visual ?? "bar_chart",
+    visual_candidates: seed?.visual_candidates ?? [],
+    curated_validated_visuals: seed?.curated_validated_visuals ?? [],
+    advanced_validated_visuals: seed?.advanced_validated_visuals ?? [],
+    selection_reason: `Seeded from Ask / Explore: ${normalizedPrompt || `new section ${nextOrdinal}`}`,
+    visual_validation_notes: ["Review the metric, grouping, and visual before applying this drafted section."],
+    status: "draft",
+  };
+}
+
 export interface ReportStepProps {
   snapshot?: SessionSnapshot | null;
   isBusy: boolean;
@@ -225,8 +260,11 @@ export interface ReportStepProps {
   onSubmitReportFollowUp?: (question: string) => Promise<void>;
   onApplyReportFollowUpChange?: (turnId: string, choiceId?: string) => Promise<void>;
   onPromoteFollowUpToRevision?: (prompt: string) => Promise<void>;
+  onPromoteFollowUpToNewSection?: (prompt: string) => void;
   onPromoteFollowUpToNewQuestion?: (prompt: string) => void;
   onOpenClassicAdjustments?: () => void;
+  pendingFollowUpSectionPrompt?: string | null;
+  onConsumePendingFollowUpSection?: () => void;
 }
 
 export function ReportStep(props: ReportStepProps) {
@@ -260,8 +298,11 @@ function ReportStepBody({
   onSubmitReportFollowUp,
   onApplyReportFollowUpChange,
   onPromoteFollowUpToRevision,
+  onPromoteFollowUpToNewSection,
   onPromoteFollowUpToNewQuestion,
   onOpenClassicAdjustments,
+  pendingFollowUpSectionPrompt,
+  onConsumePendingFollowUpSection,
 }: ReportStepProps) {
   const reportPlan = snapshot?.report_plan ?? null;
   const computedReport = snapshot?.computed_report_data ?? null;
@@ -283,6 +324,7 @@ function ReportStepBody({
     busyState === "generating_report" ||
     busyState === "adjusting_report" ||
     reportGenerationRun?.status === "running";
+  const isExporting = busyState === "exporting_html" || busyState === "exporting_pdf";
   const exportBlocked = Boolean(reportQualityCheck?.export_blocked || (hasReport && !renderedReport?.export_ready));
   const [activeView, setActiveView] = useState<ReportView>(preferredView ?? "report");
   const [instruction, setInstruction] = useState("Tighten the wording for leadership and keep the evidence concise.");
@@ -294,12 +336,28 @@ function ReportStepBody({
   );
   const [draftBlocks, setDraftBlocks] = useState<StoryboardBlock[]>(reportStoryboard?.blocks ?? []);
   const [openEvidenceSections, setOpenEvidenceSections] = useState<Record<string, boolean>>({});
+  const [pendingSectionNotice, setPendingSectionNotice] = useState<string | null>(null);
+  const lastConsumedSectionPrompt = useRef<string | null>(null);
 
   const measures = snapshot?.semantic_model?.measures?.map((field) => field.name) ?? [];
   const dimensions = snapshot?.semantic_model?.dimensions?.map((field) => field.name) ?? [];
   const timeFields = snapshot?.semantic_model?.time_fields?.map((field) => field.name) ?? [];
 
   const visibleView = reportIssue && !hasReport ? "trust" : activeView;
+
+  useEffect(() => {
+    const trimmed = pendingFollowUpSectionPrompt?.trim();
+    if (!trimmed || lastConsumedSectionPrompt.current === trimmed) {
+      return;
+    }
+    lastConsumedSectionPrompt.current = trimmed;
+    queueMicrotask(() => {
+      setDraftBlocks((current) => [...current, buildDraftStoryboardBlock(trimmed, current)]);
+      setPendingSectionNotice("Added a draft section from Ask / Explore. Review the new section before applying structural changes.");
+      setActiveView("adjust");
+      onConsumePendingFollowUpSection?.();
+    });
+  }, [onConsumePendingFollowUpSection, pendingFollowUpSectionPrompt]);
 
   return (
     <Card className={`space-y-6 p-7 transition duration-300 ${isActive ? "border-accent/60 shadow-[0_28px_60px_rgba(30,106,100,0.14)]" : ""}`}>
@@ -341,7 +399,7 @@ function ReportStepBody({
             data-testid="export-html"
             variant="secondary"
             onClick={() => void onExportHtml()}
-            disabled={!hasReport || isBusy || exportBlocked}
+            disabled={!hasReport || isExporting || exportBlocked}
           >
             {busyState === "exporting_html" ? "Exporting HTML..." : "Export HTML"}
           </Button>
@@ -349,7 +407,7 @@ function ReportStepBody({
             data-testid="export-pdf"
             variant="secondary"
             onClick={() => void onExportPdf()}
-            disabled={!hasReport || isBusy || exportBlocked}
+            disabled={!hasReport || isExporting || exportBlocked}
           >
             {busyState === "exporting_pdf" ? "Exporting PDF..." : "Export PDF"}
           </Button>
@@ -446,6 +504,11 @@ function ReportStepBody({
 
               {visibleView === "adjust" ? (
                 <div className="space-y-4">
+                  {pendingSectionNotice ? (
+                    <div className="rounded-[20px] border border-line bg-surface px-4 py-4 text-sm leading-6 text-muted">
+                      {pendingSectionNotice}
+                    </div>
+                  ) : null}
                   <div className="grid gap-4 xl:grid-cols-[1.04fr_0.96fr]">
                     <StructureEditor
                       storyTitle={storyTitle}
@@ -458,6 +521,10 @@ function ReportStepBody({
                       onStoryTitleChange={setStoryTitle}
                       onStorySubtitleChange={setStorySubtitle}
                       onBlocksChange={setDraftBlocks}
+                      onAddBlock={() => {
+                        setDraftBlocks((current) => [...current, buildDraftStoryboardBlock("Add a new section.", current)]);
+                        setPendingSectionNotice("Added a draft section. Review the new section before applying structural changes.");
+                      }}
                       onApply={async () =>
                         onUpdateStoryboard({
                           story_title: storyTitle,
@@ -490,6 +557,7 @@ function ReportStepBody({
                   onSubmit={async (question) => onSubmitReportFollowUp?.(question)}
                   onApplyChange={async (turnId, choiceId) => onApplyReportFollowUpChange?.(turnId, choiceId)}
                   onPromoteToRevision={async (prompt) => onPromoteFollowUpToRevision?.(prompt)}
+                  onPromoteToNewSection={(prompt) => onPromoteFollowUpToNewSection?.(prompt)}
                   onPromoteToNewQuestion={(prompt) => onPromoteFollowUpToNewQuestion?.(prompt)}
                   onOpenAdjust={() => onOpenClassicAdjustments?.()}
                 />
@@ -761,6 +829,7 @@ function StructureEditor({
   onStoryTitleChange,
   onStorySubtitleChange,
   onBlocksChange,
+  onAddBlock,
   onApply,
 }: {
   storyTitle: string;
@@ -773,14 +842,20 @@ function StructureEditor({
   onStoryTitleChange: (value: string) => void;
   onStorySubtitleChange: (value: string) => void;
   onBlocksChange: (blocks: StoryboardBlock[]) => void;
+  onAddBlock: () => void;
   onApply: () => Promise<void>;
 }) {
   return (
     <div className="space-y-4 rounded-[24px] border border-line bg-white/60 p-5">
-      <div className="flex items-center gap-2">
-        <SlidersHorizontal className="h-4 w-4 text-accent" />
-        <p className="text-sm font-semibold text-foreground">Structured report adjustments</p>
-        <InfoHint label="Structured adjustments" detail="Use these controls when the report structure is wrong. This edits the storyboard, then recompiles the report deterministically." />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <SlidersHorizontal className="h-4 w-4 text-accent" />
+          <p className="text-sm font-semibold text-foreground">Structured report adjustments</p>
+          <InfoHint label="Structured adjustments" detail="Use these controls when the report structure is wrong. This edits the storyboard, then recompiles the report deterministically." />
+        </div>
+        <Button variant="secondary" onClick={onAddBlock} disabled={isBusy} data-testid="add-structural-section">
+          Add draft section
+        </Button>
       </div>
       <FieldArea label="Report title" info="This updates the hero title of the report."><input value={storyTitle} onChange={(event) => onStoryTitleChange(event.target.value)} className="w-full rounded-[16px] border border-line bg-white px-3 py-2 text-sm leading-6 text-foreground outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20" /></FieldArea>
       <FieldArea label="Report subtitle" info="Use this to clarify scope, audience, or time horizon."><input value={storySubtitle} onChange={(event) => onStorySubtitleChange(event.target.value)} className="w-full rounded-[16px] border border-line bg-white px-3 py-2 text-sm leading-6 text-foreground outline-none transition focus:border-accent focus:ring-2 focus:ring-accent/20" /></FieldArea>
@@ -1205,6 +1280,11 @@ export function TrustCanvas({
     const costSummary = item.estimated_cost_usd != null ? `Estimated cost $${item.estimated_cost_usd.toFixed(4)}` : "Estimated cost unavailable for this model.";
     return `${sentenceCase(item.module_key.replace(/_/g, " "))}: ${item.provider ?? "unknown"} / ${item.model ?? "default"} - ${usageSummary} - ${costSummary}`;
   });
+  const semanticPackItems = [
+    ...(snapshot?.session.semantic_pack_name ? [`Attached workbook: ${snapshot.session.semantic_pack_name}`] : []),
+    ...(methodology?.semantic_pack_summary ?? []),
+  ];
+  const semanticPackValidationItems = methodology?.semantic_pack_validation_summary ?? [];
 
   return (
     <div className="space-y-4" data-testid="trust-canvas">
@@ -1261,6 +1341,18 @@ export function TrustCanvas({
         <div className="space-y-4">
           <InfoCard title="AI runtime" icon={<Sparkles className="h-4 w-4 text-accent" />} items={runtimeItems} emptyLabel="Launcher AI selection metadata is not available yet." />
           <InfoCard title="Usage and cost" icon={<FileText className="h-4 w-4 text-accent" />} items={[...(usageItems.length > 0 ? usageItems : []), ...(methodology?.cost_notes ?? [])]} emptyLabel="Usage and cost details are not available yet." />
+          <InfoCard
+            title="Semantic workbook"
+            icon={<ShieldCheck className="h-4 w-4 text-accent" />}
+            items={semanticPackItems}
+            emptyLabel="No semantic workbook metadata was applied to this session."
+          />
+          <InfoCard
+            title="Semantic workbook checks"
+            icon={<AlertTriangle className="h-4 w-4 text-warning" />}
+            items={semanticPackValidationItems}
+            emptyLabel="No semantic workbook validation findings were recorded."
+          />
           <InfoCard title="Deterministic boundary" icon={<Scale className="h-4 w-4 text-warning" />} items={methodology?.deterministic_boundary ?? []} emptyLabel="Deterministic boundary notes are not available yet." />
           <InfoCard title="Formula drilldown" icon={<TableProperties className="h-4 w-4 text-accent" />} items={methodology?.formula_drilldown ?? []} emptyLabel="Formula notes are not available yet." />
           <InfoCard

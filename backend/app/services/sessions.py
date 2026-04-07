@@ -53,6 +53,7 @@ from app.models.contracts import (
     ResidualRiskSummary,
     RepairApprovalRequest,
     ReportPlan,
+    SemanticPack,
     SemanticModel,
     SessionSnapshot,
     SessionState,
@@ -80,12 +81,14 @@ from app.services import (
     report_rendering,
     report_writer,
     semantic,
+    semantic_pack,
     storage,
 )
 
 
 MODEL_FIELDS = {
     "ingestion_preview": IngestionPreview,
+    "semantic_pack": SemanticPack,
     "profile": DatasetProfile,
     "repair_plan": DataQualityRepairPlan,
     "cleaned_dataset": CleanedDatasetVersion,
@@ -113,6 +116,7 @@ MODEL_FIELDS = {
 
 SESSION_JSON_COLUMNS = {
     "ingestion_preview_json": "TEXT",
+    "semantic_pack_json": "TEXT",
     "profile_json": "TEXT",
     "repair_plan_json": "TEXT",
     "cleaned_dataset_json": "TEXT",
@@ -141,6 +145,8 @@ SESSION_JSON_COLUMNS = {
     "methodology_json": "TEXT",
 }
 
+LOCAL_GUIDED_REUSE_ALIGNMENT_THRESHOLD = 80
+
 
 _REPORT_CONTRACT_JOB_LOCK = threading.Lock()
 _REPORT_CONTRACT_JOBS: dict[str, threading.Thread] = {}
@@ -152,6 +158,7 @@ _DUCKDB_CONNECTIONS: dict[str, duckdb.DuckDBPyConnection] = {}
 REPORT_LOCAL_STALE_SECONDS = 90
 REPORT_GENERATION_WALL_CLOCK_SECONDS = 900
 REPORT_GENERATION_MAX_RECOVERY_COUNT = 1
+REPORT_GENERATION_STARTUP_GRACE_SECONDS = 2
 _UNSET = object()
 _REPORT_GENERATION_STAGE_VALUES = frozenset(get_args(ReportGenerationStage))
 _REPORT_GENERATION_STAGE_ALIASES = {
@@ -197,9 +204,10 @@ def _clear_report_contract_job(session_id: str) -> None:
 def _report_generation_job_running(session_id: str) -> bool:
     with _REPORT_GENERATION_JOB_LOCK:
         record = _REPORT_GENERATION_JOBS.get(session_id)
-        if record and record[1].is_alive():
-            return True
-        if record and not record[1].is_alive():
+        if record:
+            worker = record[1]
+            if worker.is_alive() or worker.ident is None:
+                return True
             _REPORT_GENERATION_JOBS.pop(session_id, None)
         return False
 
@@ -228,8 +236,20 @@ def _report_generation_worker_alive(session_id: str, generation_token: str | Non
         worker = record[1]
         if worker.is_alive():
             return True
+        if worker.ident is None:
+            return False
         _REPORT_GENERATION_JOBS.pop(session_id, None)
         return False
+
+
+def _report_generation_worker_started(session_id: str, generation_token: str | None = None) -> bool:
+    with _REPORT_GENERATION_JOB_LOCK:
+        record = _REPORT_GENERATION_JOBS.get(session_id)
+        if record is None:
+            return False
+        if generation_token is not None and record[0] != generation_token:
+            return False
+        return record[1].ident is not None
 
 
 def _parse_iso(timestamp: str | None) -> datetime | None:
@@ -284,6 +304,9 @@ SESSION_SCALAR_COLUMNS = {
     "domain_locked_by_user": "INTEGER DEFAULT 0",
     "selected_sheet": "TEXT",
     "supporting_sheets_json": "TEXT DEFAULT '[]'",
+    "semantic_pack_name": "TEXT",
+    "semantic_pack_path": "TEXT",
+    "semantic_pack_cache_path": "TEXT",
 }
 
 
@@ -698,6 +721,8 @@ class SessionStore:
             supporting_sheets=json.loads(row["supporting_sheets_json"] or "[]"),
             raw_upload_available=bool(row["raw_upload_path"]),
             cleaned_dataset_available=bool(row["cleaned_dataset_json"]),
+            semantic_pack_name=row["semantic_pack_name"],
+            semantic_pack_available=bool(row["semantic_pack_json"]),
         )
 
     def _blocked_report_generation_run_from_payload(
@@ -843,6 +868,34 @@ class SessionStore:
             )
             return self.get_row(session_id), normalized_run
 
+        if (
+            normalized_run.status == "running"
+            and row["computed_report_data_json"]
+            and row["report_brief_json"]
+            and row["report_quality_check_json"]
+            and row["rendered_report_json"]
+        ):
+            normalized_run = normalized_run.model_copy(
+                update={
+                    "status": "complete",
+                    "current_stage": "complete",
+                    "completed_at": normalized_run.completed_at or utc_now_iso(),
+                    "detail": ["Report generation completed.", "Recovered completion state from persisted report outputs."],
+                    "active_operation": "complete",
+                    "attempt_number": 0,
+                    "attempt_started_at": None,
+                    "attempt_deadline_at": None,
+                    "stale_reason": None,
+                    "watchdog_status": "healthy",
+                }
+            )
+            self.update_fields(
+                session_id,
+                report_generation_run_json=normalized_run.model_dump_json(),
+                stage="report_generated",
+            )
+            return self.get_row(session_id), normalized_run
+
         normalized_json = normalized_run.model_dump_json()
         if payload != normalized_json:
             self.update_fields(
@@ -863,7 +916,7 @@ class SessionStore:
 
     def _current_ai_runtime(self, row: sqlite3.Row) -> AiRuntimeMetadata:
         persisted = self._deserialize(row, "ai_runtime")
-        return persisted or ai_runtime.launcher_runtime_from_env()
+        return ai_runtime.overlay_launcher_runtime(persisted)
 
     def _persist_ai_runtime(self, session_id: str, runtime: AiRuntimeMetadata) -> AiRuntimeMetadata:
         self.update_fields(session_id, ai_runtime_json=runtime.model_dump_json())
@@ -887,7 +940,7 @@ class SessionStore:
         note: str | None = None,
     ) -> AiRuntimeMetadata:
         row = self.get_row(session_id)
-        current_runtime = self._deserialize(row, "ai_runtime") or ai_runtime.launcher_runtime_from_env()
+        current_runtime = ai_runtime.overlay_launcher_runtime(self._deserialize(row, "ai_runtime"))
         usage = None
         if input_tokens is not None or output_tokens is not None or total_tokens is not None:
             usage = ai_runtime.OpenAiUsage(
@@ -1110,7 +1163,7 @@ class SessionStore:
         repair_strategy_status: str | None = None,
         repair_execution_status: str | None = None,
         report_contract_status: str | None = None,
-        progress_phase: str | None = None,
+        progress_phase: str | None | object = _UNSET,
         started_at: str | None = None,
         last_error: str | None = None,
         retry_hint: str | None = None,
@@ -1130,7 +1183,7 @@ class SessionStore:
                 "repair_strategy_status": repair_strategy_status or current.repair_strategy_status,
                 "repair_execution_status": repair_execution_status or current.repair_execution_status,
                 "report_contract_status": report_contract_status or current.report_contract_status,
-                "progress_phase": progress_phase if progress_phase is not None else current.progress_phase,
+                "progress_phase": progress_phase if progress_phase is not _UNSET else current.progress_phase,
                 "started_at": started_at if started_at is not None else current.started_at,
                 "last_error": last_error,
                 "retry_hint": retry_hint,
@@ -1148,6 +1201,7 @@ class SessionStore:
         state = self.get_state(session_id)
         run_state = self._derive_run_state(row, report_generation_run=report_generation_run)
         ingestion_preview = self._deserialize(row, "ingestion_preview")
+        semantic_pack_payload = self._deserialize(row, "semantic_pack")
         profile = self._deserialize(row, "profile")
         repair_plan = self._deserialize(row, "repair_plan")
         repair_execution_receipt = self._deserialize(row, "repair_execution_receipt")
@@ -1163,6 +1217,7 @@ class SessionStore:
         return SessionSnapshot(
             session=state,
             ingestion_preview=ingestion_preview,
+            semantic_pack=semantic_pack_payload,
             run_state=run_state,
             readiness_summary=_build_readiness_summary(
                 state,
@@ -1307,19 +1362,80 @@ class SessionStore:
         )
         return self.get_snapshot(session_id)
 
+    def _store_semantic_pack_from_path(
+        self,
+        session_id: str,
+        *,
+        file_name: str,
+        saved_path: Path,
+    ) -> SessionSnapshot:
+        parsed_pack = semantic_pack.try_parse_semantic_pack(saved_path)
+        if parsed_pack is None:
+            raise ValueError(
+                f"Workbook '{file_name}' does not match the semantic-pack contract. Attach a workbook with Data_Dictionary, Semantic_Objects, Semantic_Fields, KPI_Catalog, and NLQ_Examples sheets."
+            )
+        cache_path = storage.write_semantic_pack_cache(
+            self.settings,
+            session_id,
+            workbook_name=file_name,
+            payload=parsed_pack.model_dump_json(indent=2),
+        )
+        semantic_payload = parsed_pack.model_copy(
+            update={
+                "source_path": str(saved_path),
+                "cached_json_path": str(cache_path),
+            }
+        )
+        self.update_fields(
+            session_id,
+            semantic_pack_json=semantic_payload.model_dump_json(),
+            semantic_pack_name=semantic_payload.workbook_name,
+            semantic_pack_path=str(saved_path),
+            semantic_pack_cache_path=str(cache_path),
+            stage="semantic_pack_uploaded",
+            **self._artifact_reset_fields(),
+        )
+
+        refreshed = self.get_snapshot(session_id)
+        if not refreshed.session.raw_upload_available:
+            self.get_or_build_methodology(session_id)
+            return self.get_snapshot(session_id)
+
+        self.get_or_build_profile(session_id)
+        try:
+            self.get_or_build_repair_plan(session_id)
+        except ValueError:
+            return self.get_snapshot(session_id)
+        self.get_or_build_methodology(session_id)
+        return self.get_snapshot(session_id)
+
     async def store_upload(self, session_id: str, upload_file) -> SessionSnapshot:
         file_name, saved_path = await storage.save_upload(self.settings, session_id, upload_file)
-        dataset_name = Path(file_name).stem
         ingestion_preview = profiling.inspect_upload(
             saved_path,
             preferred_domain=self.get_state(session_id).preferred_domain,
         )
+        if ingestion_preview.semantic_pack_candidate:
+            return self._store_semantic_pack_from_path(
+                session_id,
+                file_name=file_name,
+                saved_path=saved_path,
+            )
+        dataset_name = Path(file_name).stem
         return self._hydrate_upload(
             session_id,
             file_name=file_name,
             saved_path=saved_path,
             dataset_name=dataset_name,
             ingestion_preview=ingestion_preview,
+        )
+
+    async def store_semantic_pack_upload(self, session_id: str, upload_file) -> SessionSnapshot:
+        file_name, saved_path = await storage.save_semantic_pack_upload(self.settings, session_id, upload_file)
+        return self._store_semantic_pack_from_path(
+            session_id,
+            file_name=file_name,
+            saved_path=saved_path,
         )
 
     def list_demo_datasets(self) -> list[DemoDatasetInfo]:
@@ -1448,6 +1564,7 @@ class SessionStore:
         row = self.get_row(session_id)
         if row["profile_json"]:
             return DatasetProfile.model_validate_json(row["profile_json"])
+        attached_semantic_pack = self._deserialize(row, "semantic_pack")
         try:
             loaded = self._load_dataset(session_id)
             profile = profiling.build_profile(
@@ -1455,6 +1572,7 @@ class SessionStore:
                 loaded,
                 preferred_domain=(row["preferred_domain"] or "auto"),
                 domain_locked_by_user=bool(row["domain_locked_by_user"]),
+                semantic_pack=attached_semantic_pack,
             )
         except (TypeError, ValueError) as exc:
             self._persist_run_state(
@@ -1732,6 +1850,7 @@ class SessionStore:
             working_layer_summary=snapshot.working_layer_summary,
             modeling_readiness=snapshot.modeling_readiness,
             residual_risk_summary=snapshot.residual_risk_summary,
+            semantic_pack=snapshot.semantic_pack,
         )
         self.update_fields(session_id, semantic_model_json=semantic_model.model_dump_json(), stage="modeled")
         return semantic_model
@@ -1794,6 +1913,11 @@ class SessionStore:
             for field in semantic_model.dimensions
             if field.name in safe_fields and field.role in {"dimension", "text"}
         ]
+        planner_grounding = (
+            semantic_pack.build_planner_grounding(snapshot.semantic_pack, safe_fields)
+            if snapshot.semantic_pack is not None
+            else None
+        )
 
         request = report_contract_planner.ReportContractPlannerRequest(
             session_id=session_id,
@@ -1819,6 +1943,12 @@ class SessionStore:
             candidate_time_fields=candidate_time_fields,
             kpi_candidates=list(semantic_model.kpi_candidates),
             derived_metrics=list(semantic_model.derived_metrics),
+            semantic_objects=list(planner_grounding.semantic_objects if planner_grounding is not None else []),
+            governed_kpis=list(planner_grounding.governed_kpis if planner_grounding is not None else []),
+            nlq_examples=list(planner_grounding.nlq_examples if planner_grounding is not None else []),
+            field_synonyms=dict(planner_grounding.field_synonyms if planner_grounding is not None else {}),
+            phi_policies=dict(planner_grounding.phi_policies if planner_grounding is not None else {}),
+            ambiguity_rules=list(planner_grounding.ambiguity_rules if planner_grounding is not None else []),
             prompt=prompt,
             follow_up_answers=follow_up_answers or {},
         )
@@ -1863,6 +1993,36 @@ class SessionStore:
             domain_resolution_reasons=list(request.domain_resolution_reasons),
             auto_lens_applied=request.auto_lens_applied,
         )
+
+    @staticmethod
+    def _select_reusable_local_guided_suggestions(
+        request: report_contract_planner.ReportContractPlannerRequest,
+        suggestions: list[SuggestedReportQuestion] | None,
+    ) -> list[SuggestedReportQuestion]:
+        if not suggestions:
+            return []
+        scored: list[tuple[int, float, int, str, SuggestedReportQuestion]] = []
+        for suggestion in suggestions:
+            question = suggestion.question.strip()
+            if not question:
+                continue
+            focus_score = report_contract_planner._suggestion_focus_alignment_score(request.prompt, question)
+            scored.append(
+                (
+                    focus_score,
+                    float(suggestion.reportability_score or 0.0),
+                    len(suggestion.evidence_fields),
+                    question.lower(),
+                    suggestion,
+                )
+            )
+        scored.sort(reverse=True)
+        strongly_aligned = [
+            suggestion
+            for focus_score, _, _, _, suggestion in scored
+            if focus_score >= LOCAL_GUIDED_REUSE_ALIGNMENT_THRESHOLD
+        ]
+        return strongly_aligned[:4] if len(strongly_aligned) >= 3 else []
 
     def _placeholder_report_intent(
         self,
@@ -2002,6 +2162,7 @@ class SessionStore:
         request: report_contract_planner.ReportContractPlannerRequest,
         *,
         started_at: str,
+        prior_snapshot: SessionSnapshot | None = None,
     ) -> None:
         try:
             provider = report_contract_planner.create_report_contract_planner_provider()
@@ -2012,6 +2173,7 @@ class SessionStore:
             fallback_reason = getattr(provider, "fallback_reason", None)
             planner_retry_hint = getattr(provider, "retry_hint", None)
             planner_retry_attempts = getattr(provider, "runtime_retry_attempts", 0)
+            prior_snapshot = prior_snapshot or self.get_snapshot(session_id)
             placeholder = self._placeholder_report_contract(
                 request,
                 status="drafting",
@@ -2080,28 +2242,113 @@ class SessionStore:
                     "Drafting the report contract from the working layer.",
                 ],
             )
-            self._persist_run_state(
-                session_id,
-                module="intent",
-                status="running",
-                report_contract_status="drafting",
-                started_at=started_at,
-                progress_phase="Generating grounded questions",
-                last_error=None,
-                retry_hint="Generating grounded question opportunities from the semantic model before drafting the report.",
-                detail=[
-                    f"Desired runtime: {preferred_provider} / {preferred_model}.",
-                    f"Effective runtime: {effective_provider} / {effective_model}.",
-                    *([fallback_reason] if fallback_reason else []),
-                    "Generating a fresh batch of report questions from the semantic model and KPI catalog.",
-                ],
+            launcher_selection = (
+                (ai_runtime.launcher_runtime_from_env().launcher_selection or "").strip().lower()
             )
-            suggestion_result = self._generate_suggestion_batch_with_provider(
-                provider,
+            existing_guided_suggestions = (
+                prior_snapshot.report_contract.suggested_questions
+                if prior_snapshot.report_contract is not None and prior_snapshot.report_contract.suggested_questions
+                else prior_snapshot.report_intent.suggested_questions
+                if prior_snapshot.report_intent is not None and prior_snapshot.report_intent.suggested_questions
+                else []
+            )
+            reusable_suggestions = self._select_reusable_local_guided_suggestions(
                 request,
-                desired_count=4,
-                fallback_note="Provider did not implement Module 3 grounded question generation during contract drafting.",
+                list(existing_guided_suggestions),
             )
+            local_locked_guided_flow = (
+                effective_provider == "ollama"
+                and (
+                    ai_runtime.launcher_module_is_locked_to_ollama("module3")
+                    or launcher_selection in {"local_best_quality", "local_fast_fallback", "local_ollama"}
+                )
+            )
+            can_reuse_local_guided_suggestions = local_locked_guided_flow and len(reusable_suggestions) >= 3
+            prompt_focused_local_batch: report_contract_planner.ReportSuggestionBatchResult | None = None
+            if local_locked_guided_flow and not can_reuse_local_guided_suggestions:
+                prompt_focused_local_batch = report_contract_planner.fallback_report_suggestion_batch(
+                    request,
+                    desired_count=4,
+                    note="Local guided flow refocused the question set for the selected prompt before drafting the report contract.",
+                )
+                prompt_focused_suggestions = self._select_reusable_local_guided_suggestions(
+                    request,
+                    list(prompt_focused_local_batch.suggestions),
+                )
+                if len(prompt_focused_suggestions) >= 3:
+                    prompt_focused_local_batch = prompt_focused_local_batch.model_copy(
+                        update={"suggestions": prompt_focused_suggestions}
+                    )
+                else:
+                    prompt_focused_local_batch = None
+            if can_reuse_local_guided_suggestions:
+                self._persist_run_state(
+                    session_id,
+                    module="intent",
+                    status="running",
+                    report_contract_status="drafting",
+                    started_at=started_at,
+                    progress_phase="Reusing grounded questions",
+                    last_error=None,
+                    retry_hint="Reusing the current guided question set while drafting the report contract.",
+                    detail=[
+                        f"Desired runtime: {preferred_provider} / {preferred_model}.",
+                        f"Effective runtime: {effective_provider} / {effective_model}.",
+                        *([fallback_reason] if fallback_reason else []),
+                        "Reusing the visible guided question set instead of regenerating a second local suggestion batch.",
+                    ],
+                )
+                suggestion_result = report_contract_planner._validated_suggestion_batch(
+                    request,
+                    report_contract_planner.ReportSuggestionBatchResult(
+                        status="ready",
+                        batch_id=uuid4().hex,
+                        notes=["Reused the current guided question set while drafting the local report contract."],
+                        suggestions=list(reusable_suggestions),
+                    ),
+                    desired_count=min(4, max(3, len(reusable_suggestions))),
+                )
+            elif prompt_focused_local_batch is not None:
+                self._persist_run_state(
+                    session_id,
+                    module="intent",
+                    status="running",
+                    report_contract_status="drafting",
+                    started_at=started_at,
+                    progress_phase="Refocusing guided questions",
+                    last_error=None,
+                    retry_hint="Refocusing the guided question set around the selected business question before drafting the report contract.",
+                    detail=[
+                        f"Desired runtime: {preferred_provider} / {preferred_model}.",
+                        f"Effective runtime: {effective_provider} / {effective_model}.",
+                        *([fallback_reason] if fallback_reason else []),
+                        "Using the prompt-focused grounded question set instead of running a second local suggestion pass.",
+                    ],
+                )
+                suggestion_result = prompt_focused_local_batch
+            else:
+                self._persist_run_state(
+                    session_id,
+                    module="intent",
+                    status="running",
+                    report_contract_status="drafting",
+                    started_at=started_at,
+                    progress_phase="Generating grounded questions",
+                    last_error=None,
+                    retry_hint="Generating grounded question opportunities from the semantic model before drafting the report.",
+                    detail=[
+                        f"Desired runtime: {preferred_provider} / {preferred_model}.",
+                        f"Effective runtime: {effective_provider} / {effective_model}.",
+                        *([fallback_reason] if fallback_reason else []),
+                        "Generating a fresh batch of report questions from the semantic model and KPI catalog.",
+                    ],
+                )
+                suggestion_result = self._generate_suggestion_batch_with_provider(
+                    provider,
+                    request,
+                    desired_count=4,
+                    fallback_note="Provider did not implement Module 3 grounded question generation during contract drafting.",
+                )
             draft_result = provider.draft_report_contract(request)
             preferred_provider = getattr(provider, "preferred_provider", preferred_provider)
             preferred_model = getattr(provider, "preferred_model", preferred_model)
@@ -2385,6 +2632,7 @@ class SessionStore:
             prompt=payload.prompt,
             follow_up_answers=payload.follow_up_answers,
         )
+        prior_snapshot = self.get_snapshot(session_id)
         placeholder = self._placeholder_report_contract(
             request,
             status="drafting",
@@ -2435,7 +2683,7 @@ class SessionStore:
         worker = threading.Thread(
             target=self._run_report_contract_job,
             args=(session_id, request),
-            kwargs={"started_at": started_at},
+            kwargs={"started_at": started_at, "prior_snapshot": prior_snapshot},
             daemon=True,
         )
         _register_report_contract_job(session_id, worker)
@@ -2527,13 +2775,33 @@ class SessionStore:
             fallback_reason = getattr(provider, "fallback_reason", None)
             planner_retry_hint = getattr(provider, "retry_hint", None)
             planner_retry_attempts = getattr(provider, "runtime_retry_attempts", 0)
-            suggestion_batch = self._generate_suggestion_batch_with_provider(
-                provider,
-                request,
-                excluded_questions=excluded_questions,
-                desired_count=payload.desired_count,
-                fallback_note="Provider did not implement Module 3 grounded question generation.",
+            launcher_runtime = snapshot.ai_runtime or ai_runtime.launcher_runtime_from_env()
+            initial_local_guided_batch = (
+                getattr(provider, "provider_name", "") == "ollama"
+                and launcher_runtime.launcher_selection in {"local_best_quality", "local_fast_fallback", "local_ollama"}
+                and payload.prior_batch_id is None
+                and not visible_suggestions
             )
+            if initial_local_guided_batch:
+                effective_provider = "deterministic"
+                effective_model = "deterministic-report-suggestions"
+                fallback_reason = "Local guided flow used deterministic starter suggestions so Module 3 could load immediately."
+                planner_retry_hint = "Use Refresh questions when you want a fuller regenerated suggestion batch after the guided step is visible."
+                planner_retry_attempts = 0
+                suggestion_batch = report_contract_planner.fallback_report_suggestion_batch(
+                    request,
+                    excluded_questions=excluded_questions,
+                    desired_count=max(3, min(payload.desired_count, 3)),
+                    note=fallback_reason,
+                )
+            else:
+                suggestion_batch = self._generate_suggestion_batch_with_provider(
+                    provider,
+                    request,
+                    excluded_questions=excluded_questions,
+                    desired_count=payload.desired_count,
+                    fallback_note="Provider did not implement Module 3 grounded question generation.",
+                )
         except ValueError as exc:
             effective_provider = getattr(exc, "effective_provider", effective_provider)
             effective_model = getattr(exc, "effective_model", effective_model)
@@ -3352,6 +3620,13 @@ class SessionStore:
             )
 
         if not worker_alive:
+            startup_reference = last_progress_at or started_at
+            if (
+                not _report_generation_worker_started(session_id, run.generation_token)
+                and startup_reference
+                and (now - startup_reference).total_seconds() <= REPORT_GENERATION_STARTUP_GRACE_SECONDS
+            ):
+                return current_row
             if is_provider_phase and (run.recovery_count or 0) < REPORT_GENERATION_MAX_RECOVERY_COUNT:
                 return self._start_report_generation_recovery(
                     session_id,
@@ -3398,7 +3673,36 @@ class SessionStore:
 
         return current_row
 
-    def _report_auto_revision_focus(self, quality_check: ReportQualityCheck) -> list[str]:
+    def _should_skip_local_narrative_auto_revision(
+        self,
+        quality_check: ReportQualityCheck,
+        report_brief: ReportBrief | None = None,
+    ) -> bool:
+        if report_brief is None:
+            return False
+        if not report_brief.reviewer_pass_applied:
+            return False
+        if (report_brief.strategy_provider or "").strip().lower() != "ollama":
+            return False
+        if (report_brief.strategy_model or "").strip().lower() != "qwen2.5:32b":
+            return False
+        non_pass_checks = [item for item in quality_check.checks if item.verdict != "pass"]
+        if not non_pass_checks or any(item.verdict == "fail" for item in non_pass_checks):
+            return False
+        return all(
+            item.fix_scope == "narrative"
+            or item.check_id.startswith("narrative-")
+            or item.check_id.startswith("section-")
+            for item in non_pass_checks
+        )
+
+    def _report_auto_revision_focus(
+        self,
+        quality_check: ReportQualityCheck,
+        report_brief: ReportBrief | None = None,
+    ) -> list[str]:
+        if self._should_skip_local_narrative_auto_revision(quality_check, report_brief):
+            return []
         focus_ids = {
             "duplicate_or_template_filler_narrative",
             "executive_surface_contains_no_internal_noise",
@@ -3617,7 +3921,7 @@ class SessionStore:
                 expected_generation_token=generation_token,
             )
         auto_revised = False
-        revision_focus = self._report_auto_revision_focus(quality_check)
+        revision_focus = self._report_auto_revision_focus(quality_check, report_brief_artifact)
         if revision_focus:
             auto_revised = True
             if persist_generation_progress:
@@ -4233,6 +4537,7 @@ class SessionStore:
             working_layer_summary=snapshot.working_layer_summary,
             residual_risk_summary=snapshot.residual_risk_summary,
             modeling_readiness=snapshot.modeling_readiness,
+            semantic_pack=snapshot.semantic_pack,
             semantic_model=snapshot.semantic_model,
             report_contract=snapshot.report_contract,
             report_intent=snapshot.report_intent,

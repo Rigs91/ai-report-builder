@@ -31,12 +31,15 @@ from app.models.contracts import (
     RepairAction,
     RepairHandoff,
     ReportSuitability,
+    SemanticPack,
+    SemanticPackSummary,
     SemanticRoleHypothesis,
     ShapeHypotheses,
     StringLengthStats,
     ValueFrequency,
     WorkbookSheetOption,
 )
+from app.services import semantic_pack as semantic_pack_service
 
 
 TYPE_THRESHOLD_STRONG = 0.85
@@ -298,6 +301,8 @@ class WorkbookContext:
     selection_confidence: str = "medium"
     readme_notes: dict[str, str] = field(default_factory=dict)
     data_dictionary: dict[str, dict[str, str]] = field(default_factory=dict)
+    semantic_pack_candidate: bool = False
+    semantic_pack_summary: SemanticPackSummary | None = None
 
 
 @dataclass
@@ -430,6 +435,43 @@ def _normalize_excel_dataframe(dataframe: pd.DataFrame) -> pd.DataFrame:
     return normalized
 
 
+def _semantic_pack_role(value: str | None) -> str | None:
+    normalized = _normalize_field_name(value or "")
+    if not normalized or normalized == "unnamed_field":
+        return None
+    if any(token in normalized for token in ("datetime", "timestamp", "date", "time", "period")):
+        return "time"
+    if any(token in normalized for token in ("identifier", "_id", "primary_key", "join_key", "surrogate_key")):
+        return "identifier"
+    if any(token in normalized for token in ("measure", "metric", "kpi", "fact")):
+        return "measure"
+    if any(token in normalized for token in ("dimension", "attribute", "segment", "category", "group")):
+        return "dimension"
+    if any(token in normalized for token in ("text", "note", "description", "comment", "narrative")):
+        return "text"
+    if normalized in {"id", "key"}:
+        return "identifier"
+    return None
+
+
+def _semantic_pack_marks_protected(value: str | None) -> bool:
+    normalized = _normalize_field_name(value or "")
+    if not normalized or normalized in {"none", "non_phi", "non_pii", "public", "deidentified", "de_identified"}:
+        return False
+    return any(
+        token in normalized
+        for token in (
+            "phi",
+            "pii",
+            "hipaa",
+            "identifier",
+            "direct",
+            "sensitive",
+            "limited",
+        )
+    )
+
+
 def _ingestion_preview_from_context(
     *,
     file_type: str,
@@ -474,6 +516,8 @@ def _ingestion_preview_from_context(
         profileable=profileable,
         blocked=blocked,
         notes=list(notes or summary),
+        semantic_pack_candidate=workbook_context.semantic_pack_candidate if workbook_context else False,
+        semantic_pack_summary=workbook_context.semantic_pack_summary if workbook_context else None,
     )
 
 
@@ -602,7 +646,51 @@ def _extract_readme_notes(dataframe: pd.DataFrame) -> dict[str, str]:
     return notes
 
 
-def _inspect_workbook(workbook: pd.ExcelFile, *, preferred_domain: str) -> WorkbookContext:
+def _inspect_workbook(
+    workbook: pd.ExcelFile,
+    *,
+    preferred_domain: str,
+    source_path: str | Path | None = None,
+) -> WorkbookContext:
+    semantic_pack = (
+        semantic_pack_service.try_parse_semantic_pack(source_path)
+        if source_path is not None
+        else None
+    )
+    if semantic_pack is not None:
+        sheet_profiles: list[WorkbookSheetProfile] = []
+        for sheet_name in workbook.sheet_names:
+            dataframe = pd.read_excel(workbook, sheet_name=sheet_name, dtype=object)
+            sheet_profiles.append(
+                WorkbookSheetProfile(
+                    name=sheet_name,
+                    row_count=int(dataframe.shape[0]),
+                    column_count=int(dataframe.shape[1]),
+                    role="metadata",
+                    score=1.0,
+                    reasons=["Detected workbook matches the semantic-pack contract and should not be profiled as a data table."],
+                    headers=[str(column).strip() for column in dataframe.columns.tolist()],
+                )
+            )
+        data_dictionary = {
+            item.canonical_field_name: {
+                "description": item.business_definition,
+                "example_value": item.reporting_notes or "",
+            }
+            for item in semantic_pack.field_definitions
+            if item.canonical_field_name
+        }
+        return WorkbookContext(
+            available_sheets=sheet_profiles,
+            suggested_data_sheet=None,
+            supporting_sheets=[],
+            selection_confidence="high",
+            readme_notes=dict(semantic_pack.workbook_notes),
+            data_dictionary=data_dictionary,
+            semantic_pack_candidate=True,
+            semantic_pack_summary=semantic_pack_service.semantic_pack_summary(semantic_pack),
+        )
+
     sheet_profiles: list[WorkbookSheetProfile] = []
     supporting_sheets: list[str] = []
     readme_notes: dict[str, str] = {}
@@ -639,6 +727,8 @@ def _inspect_workbook(workbook: pd.ExcelFile, *, preferred_domain: str) -> Workb
         selection_confidence=selection_confidence,
         readme_notes=readme_notes,
         data_dictionary=data_dictionary,
+        semantic_pack_candidate=False,
+        semantic_pack_summary=None,
     )
 
 
@@ -679,15 +769,30 @@ def inspect_upload(
     if suffix in {".xlsx", ".xlsm", ".xls"}:
         try:
             workbook = pd.ExcelFile(path, engine="openpyxl")
-            workbook_context = _inspect_workbook(workbook, preferred_domain=preferred_domain)
-            selected_sheet_name = selected_sheet if selected_sheet in workbook.sheet_names else workbook_context.suggested_data_sheet
+            workbook_context = _inspect_workbook(workbook, preferred_domain=preferred_domain, source_path=path)
+            selected_sheet_name = (
+                selected_sheet if selected_sheet in workbook.sheet_names else workbook_context.suggested_data_sheet
+            )
             preview_warnings = list(parse_warnings)
-            if not workbook_context.suggested_data_sheet:
+            if workbook_context.semantic_pack_candidate:
+                selected_sheet_name = None
+                preview_warnings.append(
+                    "Semantic-pack workbook detected. Attach it as a semantic workbook sidecar instead of profiling it as the source dataset."
+                )
+                notes = [
+                    "This workbook matches the semantic-pack contract.",
+                    "Use the semantic workbook upload to attach it to a dataset session without replacing the dataset.",
+                ]
+                profileable = False
+                blocked = True
+            else:
+                notes = []
+            if not workbook_context.semantic_pack_candidate and not workbook_context.suggested_data_sheet:
                 preview_warnings.append("Could not confidently identify a data sheet.")
-            profileable = bool(workbook_context.suggested_data_sheet)
-            blocked = not profileable
-            notes: list[str] = []
-            if selected_sheet_name:
+            if not workbook_context.semantic_pack_candidate:
+                profileable = bool(workbook_context.suggested_data_sheet)
+                blocked = not profileable
+            if selected_sheet_name and not workbook_context.semantic_pack_candidate:
                 try:
                     preview_frame = pd.read_excel(workbook, sheet_name=selected_sheet_name, dtype=object)
                     normalized_preview = _normalize_excel_dataframe(preview_frame)
@@ -760,7 +865,11 @@ def load_dataset_with_context(
     if suffix in {".xlsx", ".xlsm", ".xls"}:
         try:
             workbook = pd.ExcelFile(path, engine="openpyxl")
-            workbook_context = _inspect_workbook(workbook, preferred_domain=preferred_domain)
+            workbook_context = _inspect_workbook(workbook, preferred_domain=preferred_domain, source_path=path)
+            if workbook_context.semantic_pack_candidate:
+                raise ValueError(
+                    f"Workbook '{path.name}' is a semantic metadata pack, not a source dataset. Attach it as a semantic workbook sidecar."
+                )
             selected_sheet_name = selected_sheet if selected_sheet in workbook.sheet_names else workbook_context.suggested_data_sheet
             if selected_sheet_name is None and workbook.sheet_names:
                 selected_sheet_name = workbook.sheet_names[0]
@@ -2120,6 +2229,7 @@ def build_profile(
     *,
     preferred_domain: str | None = None,
     domain_locked_by_user: bool = False,
+    semantic_pack: SemanticPack | None = None,
 ) -> DatasetProfile:
     dataframe = loaded_dataset.dataframe
     row_count = dataframe.height
@@ -2135,6 +2245,8 @@ def build_profile(
     field_assessments: list[FieldAssessment] = []
     quality_findings: list[DataIssue] = []
     total_null_cells = 0
+    semantic_pack_match_count = 0
+    semantic_pack_object_names: set[str] = set()
 
     for name in dataframe.columns:
         series = dataframe.get_column(name)
@@ -2230,6 +2342,92 @@ def build_profile(
             or "encounter" in normalized_notes.get("primary_grain", "").lower()
         )
         semantic = _healthcare_field_semantic(profile, workbook_context=workbook_context, category_fragmentation=category_fragmentation) if is_healthcare_field else _fallback_field_semantic(profile, protected=profile.semantic_role == "identifier")
+        if semantic_pack is not None:
+            pack_match = semantic_pack_service.match_field(semantic_pack, name)
+            if pack_match.field_definition is not None or pack_match.semantic_fields:
+                semantic_pack_match_count += 1
+                semantic_pack_object_names.update(pack_match.object_names)
+                field_definition = pack_match.field_definition
+                governed_role = next(
+                    (
+                        role
+                        for role in [
+                            _semantic_pack_role(field_definition.semantic_role if field_definition is not None else None),
+                            *[_semantic_pack_role(item.field_role) for item in pack_match.semantic_fields],
+                            *[_semantic_pack_role(item.semantic_data_type) for item in pack_match.semantic_fields],
+                        ]
+                        if role is not None
+                    ),
+                    None,
+                )
+                governed_label = (
+                    (field_definition.business_label if field_definition is not None else None)
+                    or next((item.business_label for item in pack_match.semantic_fields if item.business_label), None)
+                )
+                protected_by_pack = (
+                    _semantic_pack_marks_protected(field_definition.phi_classification if field_definition is not None else None)
+                    or any(_semantic_pack_marks_protected(item.pii_mask_rule) for item in pack_match.semantic_fields)
+                )
+                pack_evidence = list(
+                    dict.fromkeys(
+                        [
+                            *profile.evidence,
+                            f"Semantic pack matched this field with score {pack_match.score}.",
+                            *(
+                                [f"Governed field id: {field_definition.field_id}."]
+                                if field_definition is not None
+                                else []
+                            ),
+                            *(
+                                [f"Governed business label: {governed_label}."]
+                                if governed_label
+                                else []
+                            ),
+                            *(
+                                [f"Governed role: {governed_role}."]
+                                if governed_role
+                                else []
+                            ),
+                        ]
+                    )
+                )
+                if governed_role is not None:
+                    profile = profile.model_copy(
+                        update={
+                            "semantic_role": governed_role,
+                            "confidence": "high" if pack_match.score >= 140 else profile.confidence,
+                            "evidence": pack_evidence,
+                        }
+                    )
+                else:
+                    profile = profile.model_copy(update={"evidence": pack_evidence})
+                semantic = semantic.model_copy(
+                    update={
+                        "label": governed_label or semantic.label,
+                        "role": governed_role or semantic.role,
+                        "protected": semantic.protected or protected_by_pack,
+                        "review_required": semantic.review_required or protected_by_pack,
+                        "confidence": "high" if pack_match.score >= 140 else semantic.confidence,
+                        "evidence": list(
+                            dict.fromkeys(
+                                [
+                                    *semantic.evidence,
+                                    f"Semantic pack grounded this field with score {pack_match.score}.",
+                                    *(
+                                        [f"Governed field id: {field_definition.field_id}."]
+                                        if field_definition is not None
+                                        else []
+                                    ),
+                                    *(
+                                        [f"Governed semantic objects: {', '.join(pack_match.object_names[:4])}."]
+                                        if pack_match.object_names
+                                        else []
+                                    ),
+                                ]
+                            )
+                        ),
+                    }
+                )
 
         field_assessments.append(
             FieldAssessment(
@@ -2559,6 +2757,11 @@ def build_profile(
         item
         for item in [
             "Supporting sheets were used to improve confidence." if workbook_context and workbook_context.supporting_sheets else None,
+            (
+                f"Semantic pack grounded {semantic_pack_match_count} fields across {len(semantic_pack_object_names)} semantic objects."
+                if semantic_pack_match_count
+                else None
+            ),
             "Encounter-level structure looks stable enough for repair planning." if row_meaning == "one row per encounter" else None,
             "Trend-ready structure detected." if candidate_time_fields and candidate_measures else None,
             "Comparison-ready dimensions detected." if candidate_measures and candidate_dimensions else None,
@@ -2596,6 +2799,11 @@ def build_profile(
         domain_resolution_summary,
         f"Selected data sheet: {loaded_dataset.selected_sheet or 'not applicable'}.",
         "Supporting sheets were used to improve confidence." if workbook_context and workbook_context.supporting_sheets else "No supporting sheets were needed for this profile.",
+        (
+            f"Semantic pack grounded {semantic_pack_match_count} fields across {len(semantic_pack_object_names)} semantic objects."
+            if semantic_pack_match_count
+            else "No semantic pack grounding was applied."
+        ),
         f"Protected fields: {', '.join(protected_fields[:6])}." if protected_fields else "No protected fields were identified at profiling time.",
     ]
 

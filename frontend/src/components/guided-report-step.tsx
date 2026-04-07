@@ -33,6 +33,7 @@ export function GuidedReportStep({
   onSubmitReportFollowUp,
   onApplyReportFollowUpChange,
   onPromoteFollowUpToRevision,
+  onPromoteFollowUpToNewSection,
   onPromoteFollowUpToNewQuestion,
   onOpenClassicAdjustments,
 }: ReportStepProps) {
@@ -266,6 +267,7 @@ export function GuidedReportStep({
               onSubmit={async (question) => onSubmitReportFollowUp?.(question)}
               onApplyChange={async (turnId, choiceId) => onApplyReportFollowUpChange?.(turnId, choiceId)}
               onPromoteToRevision={async (prompt) => onPromoteFollowUpToRevision?.(prompt)}
+              onPromoteToNewSection={(prompt) => onPromoteFollowUpToNewSection?.(prompt)}
               onPromoteToNewQuestion={(prompt) => onPromoteFollowUpToNewQuestion?.(prompt)}
               onOpenAdjust={() => onOpenClassicAdjustments?.()}
             />

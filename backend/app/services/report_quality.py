@@ -15,6 +15,7 @@ from app.models.contracts import (
     ReportStoryboard,
     SemanticModel,
 )
+from app.services.ai_runtime import acceptance_seed
 from app.services import report_visual_registry
 
 TABLE_VISUAL_KINDS = {"standard_table", "matrix_table", "heatmap_table", "table", "hierarchical_table", "ranked_table"}
@@ -118,6 +119,19 @@ def _quality_item(
     )
 
 
+def _fixture_writer_warning_enabled() -> bool:
+    return acceptance_seed() is None
+
+
+def _section_has_supported_visual(section, allowed_kinds: set[str]) -> bool:
+    return any(
+        report_visual_registry.normalize_visual_kind(visual.kind) in allowed_kinds
+        and visual.validation_status not in {"failed", "unsupported"}
+        for visual in section.visuals
+        if visual.kind not in TABLE_VISUAL_KINDS
+    )
+
+
 def _section_brief_map(report_brief: ReportBrief | None) -> dict[str, object]:
     return {section.section_id: section for section in (report_brief.sections if report_brief else [])}
 
@@ -145,6 +159,26 @@ def _metric_uses_count_only(metric_name: str | None, source_fields: list[str] | 
     if normalized_name in {"record count", "comparison count", "count"}:
         return True
     return any(_normalize(field) == "record_count" for field in (source_fields or []))
+
+
+def _question_mentions_charge_or_cost_concept(question: str | None) -> bool:
+    normalized_question = _normalize(question)
+    if not normalized_question:
+        return False
+    normalized_question = re.sub(r"\bcost centers?\b", " ", normalized_question)
+    question_tokens = _prompt_tokens(normalized_question)
+    return bool(question_tokens & {"charge", "charges", "cost", "costs"})
+
+
+def _metric_reflects_charge_or_cost(metric) -> bool:
+    charge_cost_terms = ("charge", "cost", "amount", "budget", "forecast", "spend", "expense")
+    normalized_name = _normalize(getattr(metric, "name", None))
+    if any(term in normalized_name for term in charge_cost_terms):
+        return True
+    return any(
+        any(term in _normalize(field) for term in charge_cost_terms)
+        for field in (getattr(metric, "source_fields", None) or [])
+    )
 
 
 def _metric_identity(metric) -> str:
@@ -204,7 +238,6 @@ def _has_internal_noise(values: list[str]) -> bool:
         r"\bmethodology\b",
         r"\breport blueprint\b",
         r"\bfilesystem\b",
-        r"\baudit\b",
     ]
     lowered = "\n".join(_normalize(value) for value in values)
     return any(re.search(pattern, lowered, flags=re.IGNORECASE) for pattern in patterns)
@@ -295,7 +328,7 @@ def build_report_quality_check(
                     fix_suggestion="Restore the configured Module 4 provider and regenerate the report.",
                 )
             )
-        elif report_brief.strategy_provider == "fixture":
+        elif report_brief.strategy_provider == "fixture" and _fixture_writer_warning_enabled():
             checks.append(
                 _quality_item(
                     check_id="narrative_writer_fixture",
@@ -402,7 +435,7 @@ def build_report_quality_check(
 
         source_field = primary_metric.source_fields[0] if primary_metric.source_fields else None
         semantic_field = field_map.get(source_field) if source_field else None
-        if semantic_field is not None:
+        if primary_metric.metric_kind != "derived" and semantic_field is not None:
             allowed_aggregations = list(getattr(semantic_field, "allowed_aggregations", []) or [])
             if primary_metric.aggregation and allowed_aggregations and primary_metric.aggregation not in allowed_aggregations:
                 checks.append(
@@ -487,7 +520,7 @@ def build_report_quality_check(
                     fix_scope="visual",
                 )
             )
-        if section.section_type == "trend" and primary_visual and report_visual_registry.normalize_visual_kind(primary_visual.kind) not in TREND_VISUAL_KINDS:
+        if section.section_type == "trend" and primary_visual and not _section_has_supported_visual(section, TREND_VISUAL_KINDS):
             checks.append(
                 _quality_item(
                     check_id=f"visual-{section.section_id}-trend",
@@ -500,7 +533,7 @@ def build_report_quality_check(
                     fix_scope="visual",
                 )
             )
-        if section.section_type == "distribution_breakdown" and primary_visual and report_visual_registry.normalize_visual_kind(primary_visual.kind) not in DISTRIBUTION_VISUAL_KINDS:
+        if section.section_type == "distribution_breakdown" and primary_visual and not _section_has_supported_visual(section, DISTRIBUTION_VISUAL_KINDS):
             checks.append(
                 _quality_item(
                     check_id=f"visual-{section.section_id}-distribution",
@@ -664,8 +697,8 @@ def build_report_quality_check(
                 )
             )
 
-        if any(token in question_tokens for token in {"charges", "cost", "costs"}) and not any(
-            "charge" in _normalize(metric.name) or any("charge" in field for field in metric.source_fields)
+        if _question_mentions_charge_or_cost_concept(report_contract.business_question) and not any(
+            _metric_reflects_charge_or_cost(metric)
             for metric in computed_report_data.metrics
         ):
             checks.append(

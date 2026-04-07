@@ -94,6 +94,16 @@ export type DuplicateColumns = string[];
 export type DetectedTableShape = string;
 export type RowCount2 = number;
 export type ColumnCount2 = number;
+export type SemanticPackCandidate = boolean;
+export type WorkbookName = string;
+export type WorkbookVersion = string;
+export type SubjectAreaCount = number;
+export type FieldDefinitionCount = number;
+export type SemanticObjectCount = number;
+export type SemanticFieldCount = number;
+export type GovernedKpiCount = number;
+export type NlqExampleCount = number;
+export type ValidationIssueCount = number;
 export type CandidateMeasures1 = string[];
 export type CandidateDimensions1 = string[];
 export type CandidateTimeFields1 = string[];
@@ -317,6 +327,8 @@ export interface IngestionAudit {
   detected_table_shape?: DetectedTableShape;
   row_count?: RowCount2;
   column_count?: ColumnCount2;
+  semantic_pack_candidate?: SemanticPackCandidate;
+  semantic_pack_summary?: SemanticPackSummary | null;
 }
 export interface WorkbookSheetOption {
   name: Name1;
@@ -326,6 +338,21 @@ export interface WorkbookSheetOption {
   score?: Score;
   recommended?: Recommended;
   reasons?: Reasons;
+}
+export interface SemanticPackSummary {
+  workbook_name: WorkbookName;
+  workbook_version: WorkbookVersion;
+  subject_area_count?: SubjectAreaCount;
+  field_definition_count?: FieldDefinitionCount;
+  semantic_object_count?: SemanticObjectCount;
+  semantic_field_count?: SemanticFieldCount;
+  governed_kpi_count?: GovernedKpiCount;
+  nlq_example_count?: NlqExampleCount;
+  validation_issue_count?: ValidationIssueCount;
+  severity_counts?: SeverityCounts;
+}
+export interface SeverityCounts {
+  [k: string]: number;
 }
 export interface DatasetSummary {
   candidate_measures?: CandidateMeasures1;

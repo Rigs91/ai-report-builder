@@ -62,6 +62,8 @@ export interface RepairStepProps {
   }) => Promise<void>;
   onDownloadWorkingLayer?: () => Promise<void>;
   onRetryRepairPlan?: () => Promise<void>;
+  onRefreshProof?: () => Promise<void>;
+  canContinueToContract?: boolean;
   onContinue?: () => void;
   onOpenProofExplorer?: () => void;
 }
@@ -160,6 +162,8 @@ export function RepairStep({
   onLoadWorkingLayerPreview,
   onDownloadWorkingLayer,
   onRetryRepairPlan,
+  onRefreshProof,
+  canContinueToContract = false,
   onContinue,
 }: RepairStepProps) {
   const hasCompleteExecutionArtifacts = Boolean(
@@ -487,10 +491,14 @@ export function RepairStep({
               {moduleIssue.retry_hint ? <p className="text-sm leading-6 text-muted">{moduleIssue.retry_hint}</p> : null}
             </div>
             <div className="flex flex-wrap gap-2">
-              {(moduleIssue.kind === "strategist_unavailable" || moduleIssue.kind === "partial_proof") &&
-              onRetryRepairPlan ? (
-                <Button onClick={() => void onRetryRepairPlan()} disabled={isBusy}>
-                  {moduleIssue.kind === "partial_proof" ? "Refresh proof" : moduleIssue.retry_label}
+              {moduleIssue.kind === "strategist_unavailable" && onRetryRepairPlan ? (
+                <Button data-testid="retry-repair-strategist" onClick={() => void onRetryRepairPlan()} disabled={isBusy}>
+                  {moduleIssue.retry_label}
+                </Button>
+              ) : null}
+              {moduleIssue.kind === "partial_proof" && onRefreshProof ? (
+                <Button data-testid="refresh-repair-proof" onClick={() => void onRefreshProof()} disabled={isBusy}>
+                  Refresh proof
                 </Button>
               ) : null}
               {moduleIssue.kind === "repair_approval_failed" ? (
@@ -534,7 +542,7 @@ export function RepairStep({
           </div>
 
           {effectivePage === "strategy" ? (
-            <div className="grid gap-4 xl:grid-cols-[1.05fr_0.95fr]">
+            <div className="grid gap-4 xl:grid-cols-[1.05fr_0.95fr]" data-testid="repair-page-strategy-panel">
               <div className="space-y-4 rounded-[24px] border border-line bg-white/60 p-4">
                 <SectionTitle
                   icon={<Sparkles className="h-4 w-4 text-accent" />}
@@ -782,7 +790,7 @@ export function RepairStep({
           ) : null}
 
           {effectivePage === "proof_preview" ? (
-            <div className="space-y-4">
+            <div className="space-y-4" data-testid="repair-page-proof-preview">
               <div className="rounded-[24px] border border-line bg-white/60 p-4">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
                   <SectionTitle
@@ -1169,7 +1177,7 @@ export function RepairStep({
           ) : null}
 
           {effectivePage === "working_layer" ? (
-            <div className="grid gap-4 xl:grid-cols-[1.08fr_0.92fr]">
+            <div className="grid gap-4 xl:grid-cols-[1.08fr_0.92fr]" data-testid="repair-page-working-layer">
               <div className="space-y-4 rounded-[24px] border border-line bg-white/60 p-4">
                 <SectionTitle
                   icon={<Layers3 className="h-4 w-4 text-accent" />}
@@ -1290,11 +1298,11 @@ export function RepairStep({
                     Continue only after the proof, preview, and residual-risk outcomes are explicit.
                   </p>
                   <div className="mt-4">
-                    <Button
-                      data-testid="continue-to-report"
-                      disabled={!hasCompleteExecutionArtifacts || !onContinue}
-                      onClick={() => void onContinue?.()}
-                    >
+                      <Button
+                        data-testid="continue-to-report"
+                        disabled={!hasCompleteExecutionArtifacts || !canContinueToContract || !onContinue}
+                        onClick={() => void onContinue?.()}
+                      >
                       Continue to report
                       <ArrowRight className="ml-2 h-4 w-4" />
                     </Button>
@@ -1324,7 +1332,11 @@ export function RepairStep({
                   {isBusy ? "Building..." : "Build working layer"}
                 </Button>
               ) : (
-                <Button data-testid="working-layer-continue" disabled={!onContinue} onClick={() => void onContinue?.()}>
+                <Button
+                  data-testid="working-layer-continue"
+                  disabled={!canContinueToContract || !onContinue}
+                  onClick={() => void onContinue?.()}
+                >
                   Continue to report
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>

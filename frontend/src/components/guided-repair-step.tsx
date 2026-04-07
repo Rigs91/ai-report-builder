@@ -52,10 +52,12 @@ export function GuidedRepairStep({
   onApprove,
   onDownloadWorkingLayer,
   onRetryRepairPlan,
+  onRefreshProof,
+  canContinueToContract = false,
   onContinue,
   onOpenProofExplorer,
 }: RepairStepProps) {
-  const actions = repairPlan?.actions ?? [];
+  const actions: RepairAction[] = repairPlan?.actions ?? [];
   const reviewActions = actions.filter((action) => action.requires_review);
   const safeActions = actions.filter((action) => !action.requires_review);
   const unresolvedReviewActions = reviewActions.filter((action) => !decisionResolved(action, repairDecisions[action.action_id]));
@@ -102,7 +104,11 @@ export function GuidedRepairStep({
               {isBusy ? "Building working layer..." : "Build working layer"}
             </Button>
           ) : (
-            <Button data-testid="guided-continue-to-contract" disabled={!onContinue} onClick={() => void onContinue?.()}>
+            <Button
+              data-testid="guided-continue-to-contract"
+              disabled={!canContinueToContract || !onContinue}
+              onClick={() => void onContinue?.()}
+            >
               Continue to Module 3
             </Button>
           )}
@@ -116,9 +122,18 @@ export function GuidedRepairStep({
             <div className="space-y-2">
               <p className="font-semibold text-foreground">{moduleIssue.message}</p>
               {moduleIssue.retry_hint ? <p>{moduleIssue.retry_hint}</p> : null}
-              {onRetryRepairPlan ? (
+              {moduleIssue.kind === "strategist_unavailable" && onRetryRepairPlan ? (
                 <Button variant="secondary" data-testid="guided-retry-repair" onClick={() => void onRetryRepairPlan()}>
                   {moduleIssue.retry_label}
+                </Button>
+              ) : null}
+              {moduleIssue.kind === "partial_proof" && onRefreshProof ? (
+                <Button
+                  variant="secondary"
+                  data-testid="guided-refresh-repair-proof"
+                  onClick={() => void onRefreshProof()}
+                >
+                  Refresh proof
                 </Button>
               ) : null}
             </div>
@@ -280,7 +295,11 @@ export function GuidedRepairStep({
                     Open Classic proof explorer
                     <Eye className="ml-2 h-4 w-4" />
                   </Button>
-                  <Button data-testid="guided-continue-to-contract-footer" disabled={!onContinue} onClick={() => void onContinue?.()}>
+                  <Button
+                    data-testid="guided-continue-to-contract-footer"
+                    disabled={!canContinueToContract || !onContinue}
+                    onClick={() => void onContinue?.()}
+                  >
                     Continue to Module 3
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>

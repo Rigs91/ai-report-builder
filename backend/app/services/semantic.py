@@ -13,11 +13,13 @@ from app.models.contracts import (
     MetricEligibility,
     ReadinessDecision,
     ResidualRiskSummary,
+    SemanticPack,
     SemanticField,
     SemanticBenchmarkPolicy,
     SemanticModel,
     WorkingLayerSummary,
 )
+from app.services import semantic_pack as semantic_pack_service
 
 
 def _normalized_name(name: str) -> str:
@@ -110,6 +112,43 @@ _DERIVED_ROLE_ALIASES: dict[str, list[str]] = {
         "latest forecast",
         "forecast",
     ],
+    "actual_resolution_hours": [
+        "actual hours",
+        "actual resolution hours",
+        "resolution hours",
+        "resolution time",
+        "actual duration",
+    ],
+    "sla_target_hours": [
+        "sla target hours",
+        "sla hours",
+        "sla target",
+        "target hours",
+        "service level target hours",
+    ],
+    "ticket_status": [
+        "status",
+        "incident status",
+        "ticket status",
+        "queue status",
+        "state",
+    ],
+    "opened_time": [
+        "opened at",
+        "opened datetime",
+        "opened date",
+        "created at",
+        "created datetime",
+        "open time",
+    ],
+    "closed_time": [
+        "closed at",
+        "closed datetime",
+        "closed date",
+        "resolved at",
+        "resolved datetime",
+        "close time",
+    ],
     "period_time": [
         "month",
         "period",
@@ -136,6 +175,27 @@ def _field_aliases(name: str) -> set[str]:
 
 def _normalized_text(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", value.strip().lower()).strip()
+
+
+def _dedupe_text(items: list[str]) -> list[str]:
+    return list(dict.fromkeys(item for item in items if item))
+
+
+def _aggregation_from_text(value: str | None) -> MetricAggregation | None:
+    normalized = _normalized_text(value or "")
+    if not normalized:
+        return None
+    if any(token in normalized for token in ("avg", "average", "mean")):
+        return "average"
+    if "median" in normalized:
+        return "median"
+    if any(token in normalized for token in ("share", "rate", "ratio", "percent", "percentage")):
+        return "share"
+    if "count" in normalized:
+        return "count"
+    if any(token in normalized for token in ("sum", "total")):
+        return "sum"
+    return None
 
 
 def _role_match_score(field_name: str, role_aliases: list[str]) -> int:
@@ -292,30 +352,42 @@ def _benchmark_policies(
                 "Operational wait-time thresholds can use service-level or facility-level targets for green/yellow/red status.",
                 "Prefer the facility or department service-level target when rendering KPI benchmark visuals.",
                 "available",
+                30.0,
+                0.0,
+                45.0,
             ),
             "avg_time_to_triage": (
                 "service_level",
                 "Triage delay thresholds can use operational service-level targets for traffic-light or bullet-style KPI views.",
                 "Prefer the triage service target when rendering KPI benchmark visuals.",
                 "available",
+                10.0,
+                0.0,
+                15.0,
             ),
             "ed_length_of_stay": (
                 "throughput",
                 "LOS benchmarks can use throughput targets or observation-stay thresholds for KPI benchmark visuals.",
                 "Prefer encounter-type-specific LOS targets when available.",
                 "available",
+                240.0,
+                0.0,
+                360.0,
             ),
             "left_without_being_seen_rate": (
                 "quality",
                 "LWBS rate supports threshold-based quality signaling because the metric is already a bounded rate.",
                 "Prefer a facility-level LWBS target or threshold band.",
                 "available",
+                0.02,
+                0.0,
+                0.03,
             ),
         }
         for metric in derived_metrics:
             if metric.metric_id not in policy_map:
                 continue
-            family, rationale, target_hint, status = policy_map[metric.metric_id]
+            family, rationale, target_hint, status, target_value, lower_bound_value, upper_bound_value = policy_map[metric.metric_id]
             policies.append(
                 SemanticBenchmarkPolicy(
                     metric_key=metric.metric_id,
@@ -323,6 +395,9 @@ def _benchmark_policies(
                     benchmark_family=family,
                     status=status,  # type: ignore[arg-type]
                     target_hint=target_hint,
+                    target_value=target_value,
+                    lower_bound_value=lower_bound_value,
+                    upper_bound_value=upper_bound_value,
                     rationale=rationale,
                 )
             )
@@ -461,6 +536,78 @@ def _derived_metric_candidates(
                 time_field=arrival_field,
                 exclusion_rules=[
                     "Exclude rows where disposition is missing or blank.",
+                ],
+            )
+
+    if entity_name == "incident_operations":
+        measure_names = [field.name for field in measures]
+        dimension_names = [field.name for field in dimensions]
+        time_names = [field.name for field in time_fields]
+        actual_field = _best_role_field(measure_names, "actual_resolution_hours")
+        target_field = _best_role_field(measure_names, "sla_target_hours", exclude={actual_field} if actual_field else None)
+        status_field = _best_role_field(dimension_names, "ticket_status")
+        opened_field = _best_role_field(time_names, "opened_time")
+        closed_field = _best_role_field(time_names, "closed_time", exclude={opened_field} if opened_field else None)
+
+        if actual_field and target_field:
+            _append_derived_metric(
+                items,
+                metric_id="sla_breach_rate",
+                title="SLA Breach Rate",
+                description="Share of incidents where actual resolution hours exceeded the SLA target hours.",
+                formula_kind="numeric_greater_than_share",
+                formula_hint=f"share_of_rows({actual_field} > {target_field})",
+                source_field_map={"left_operand": actual_field, "right_operand": target_field},
+                required_roles=["actual_resolution_hours", "sla_target_hours"],
+                supported_domains=["operations"],
+                question_aliases=[
+                    "sla breach rate",
+                    "sla breach risk",
+                    "where is sla breach risk highest",
+                    "sla risk",
+                    "breach risk",
+                    "incidents breaching sla",
+                    "violating sla",
+                ],
+                unit="percent",
+                aggregation="share",
+                time_field=opened_field or closed_field,
+                ambiguity_notes=[
+                    "This metric treats an incident as breached when actual resolution hours exceed the SLA target hours with no grace period.",
+                ],
+                exclusion_rules=[
+                    "Exclude rows where actual or SLA target hours are missing or non-numeric.",
+                ],
+            )
+
+        if status_field:
+            _append_derived_metric(
+                items,
+                metric_id="open_incident_count",
+                title="Open Incident Count",
+                description="Count of incidents that are still open or actively in progress.",
+                formula_kind="categorical_share",
+                formula_hint=f"count_rows({status_field} in ['open', 'in progress', 'pending', 'on hold', 'reopened'])",
+                source_field_map={"status_field": status_field},
+                required_roles=["ticket_status"],
+                supported_domains=["operations"],
+                question_aliases=[
+                    "open incident count",
+                    "open incidents",
+                    "current backlog",
+                    "incident backlog",
+                    "open incident load",
+                    "which queue needs the most attention",
+                ],
+                match_values=["open", "in progress", "pending", "on hold", "reopened"],
+                unit="incidents",
+                aggregation="sum",
+                time_field=opened_field or closed_field,
+                ambiguity_notes=[
+                    "Open backlog treats open, in progress, pending, on hold, and reopened as active incident states.",
+                ],
+                exclusion_rules=[
+                    "Exclude rows where status is missing or blank.",
                 ],
             )
 
@@ -614,6 +761,39 @@ def _append_kpi_candidate(
     )
 
 
+def _semantic_pack_kpi_candidates(
+    pack: SemanticPack,
+    *,
+    available_fields: list[str],
+    relevant_object_names: set[str],
+) -> list[KPIRegistryCandidate]:
+    candidates: list[KPIRegistryCandidate] = []
+    for item in pack.governed_kpis:
+        if item.semantic_object_name and relevant_object_names and item.semantic_object_name not in relevant_object_names:
+            continue
+        matched_field = next(
+            (
+                field_name
+                for field_name in available_fields
+                if _role_match_score(field_name, [item.kpi_name]) >= 120
+            ),
+            None,
+        )
+        source_fields = [matched_field] if matched_field is not None else []
+        if not source_fields and "count" not in item.kpi_name.lower():
+            continue
+        candidates.append(
+            KPIRegistryCandidate(
+                name=item.kpi_name,
+                description=item.business_definition,
+                formula_hint=item.calculation_logic,
+                source_fields=source_fields,
+                confidence="high" if source_fields else "medium",
+            )
+        )
+    return candidates
+
+
 def _kpi_candidates(profile: DatasetProfile, measure_names: list[str], available_fields: list[str]) -> list[KPIRegistryCandidate]:
     key = _entity_name(profile)
     mapping: dict[str, list[tuple[str, str, list[str]]]] = {
@@ -682,6 +862,7 @@ def build_semantic_model(
     working_layer_summary: WorkingLayerSummary | None = None,
     modeling_readiness: ReadinessDecision | None = None,
     residual_risk_summary: ResidualRiskSummary | None = None,
+    semantic_pack: SemanticPack | None = None,
 ) -> SemanticModel:
     dimensions: list[SemanticField] = []
     measures: list[SemanticField] = []
@@ -689,6 +870,8 @@ def build_semantic_model(
     kpis: list[KPIRegistryCandidate] = []
     warnings: list[str] = []
     field_policy = {field.name: field for field in working_layer_summary.fields} if working_layer_summary else {}
+    semantic_pack_match_count = 0
+    semantic_pack_object_names: set[str] = set()
 
     for field in profile.fields:
         if field.name not in dataframe.columns:
@@ -702,20 +885,90 @@ def build_semantic_model(
             field.name,
             role,
         )
+        governed_field_id: str | None = None
+        governed_object_name: str | None = None
+        phi_classification: str | None = None
+        coverage_tier: str | None = None
+        curation_priority: str | None = None
+        business_name = _business_name(field.name)
+        description = f"{_business_name(field.name)} represented as {field.detected_type}."
+        aliases = sorted(_field_aliases(field.name))
+        if semantic_pack is not None:
+            pack_match = semantic_pack_service.match_field(semantic_pack, field.name)
+            if pack_match.field_definition is not None or pack_match.semantic_fields:
+                semantic_pack_match_count += 1
+                semantic_pack_object_names.update(pack_match.object_names)
+                field_definition = pack_match.field_definition
+                business_name = (
+                    (field_definition.business_label if field_definition is not None else None)
+                    or next((item.business_label for item in pack_match.semantic_fields if item.business_label), None)
+                    or business_name
+                )
+                description = (
+                    (field_definition.business_definition if field_definition is not None else None)
+                    or next(
+                        (
+                            item.notes
+                            for item in pack_match.semantic_fields
+                            if item.notes
+                        ),
+                        None,
+                    )
+                    or description
+                )
+                aliases = sorted(
+                    set(
+                        _dedupe_text(
+                            [
+                                *aliases,
+                                business_name,
+                                *(field_definition.ai_synonyms if field_definition is not None else []),
+                                *[item.semantic_field_name for item in pack_match.semantic_fields],
+                                *[item.business_label for item in pack_match.semantic_fields],
+                                *[alias for item in pack_match.semantic_fields for alias in item.common_synonyms],
+                            ]
+                        )
+                    )
+                )
+                governed_field_id = field_definition.field_id if field_definition is not None else None
+                governed_object_name = (
+                    pack_match.object_names[0]
+                    if pack_match.object_names
+                    else field_definition.canonical_entity if field_definition is not None else None
+                )
+                phi_classification = field_definition.phi_classification if field_definition is not None else None
+                coverage_tier = field_definition.coverage_tier if field_definition is not None else None
+                curation_priority = field_definition.curation_priority if field_definition is not None else None
+                pack_aggregation = _aggregation_from_text(
+                    field_definition.default_aggregation if field_definition is not None else next(
+                        (item.default_aggregation for item in pack_match.semantic_fields if item.default_aggregation),
+                        None,
+                    )
+                )
+                if pack_aggregation is not None and role == "measure" and metric_eligibility != "disallowed":
+                    preferred_aggregation = pack_aggregation
+                    allowed_aggregations = _dedupe_text(
+                        [pack_aggregation, *allowed_aggregations]
+                    )  # type: ignore[assignment]
         semantic_field = SemanticField(
             name=field.name,
-            business_name=_business_name(field.name),
+            business_name=business_name,
             role=role,  # type: ignore[arg-type]
-            description=f"{_business_name(field.name)} represented as {field.detected_type}.",
-            aliases=[field.normalized_name],
+            description=description,
+            aliases=aliases,
             confidence=field.confidence,
-            time_grain="day" if field.semantic_role == "time" else None,
-            is_kpi_candidate=field.semantic_role == "measure" and metric_eligibility == "eligible" and not distribution_only,
+            time_grain="day" if role == "time" else None,
+            is_kpi_candidate=role == "measure" and metric_eligibility == "eligible" and not distribution_only,
             aggregation_family=aggregation_family,
             allowed_aggregations=allowed_aggregations,
             preferred_aggregation=preferred_aggregation,
             metric_eligibility=metric_eligibility,
             distribution_only=distribution_only,
+            governed_field_id=governed_field_id,
+            governed_object_name=governed_object_name,
+            phi_classification=phi_classification,
+            coverage_tier=coverage_tier,
+            curation_priority=curation_priority,
         )
         if role == "measure":
             measures.append(semantic_field)
@@ -736,10 +989,29 @@ def build_semantic_model(
         warnings.extend(item.description for item in residual_risk_summary.items[:2])
     if profile.domain_resolution_summary:
         warnings.append(profile.domain_resolution_summary)
+    if semantic_pack is not None:
+        if semantic_pack.validation_issues:
+            warnings.append(
+                f"Semantic pack '{semantic_pack.workbook_name}' has {len(semantic_pack.validation_issues)} validation issue(s)."
+            )
+        if semantic_pack_match_count == 0:
+            warnings.append(
+                f"Semantic pack '{semantic_pack.workbook_name}' was attached, but no dataset fields matched its governed field catalog."
+            )
 
     measure_names = [field.name for field in measures]
     semantic_field_names = [field.name for field in [*dimensions, *measures, *time_fields]]
     kpis = _kpi_candidates(profile, measure_names, semantic_field_names)
+    if semantic_pack is not None:
+        existing_kpi_names = {_normalized_text(item.name) for item in kpis}
+        for candidate in _semantic_pack_kpi_candidates(
+            semantic_pack,
+            available_fields=semantic_field_names,
+            relevant_object_names=semantic_pack_object_names,
+        ):
+            if _normalized_text(candidate.name) not in existing_kpi_names:
+                kpis.append(candidate)
+                existing_kpi_names.add(_normalized_text(candidate.name))
     derived_metrics = _derived_metric_candidates(profile, dimensions, measures, time_fields)
     entity_name = _entity_name(profile)
     concept_aliases = _concept_alias_map(dimensions, measures, time_fields, derived_metrics)
@@ -747,6 +1019,13 @@ def build_semantic_model(
     supportability_notes = [
         "Follow-up analysis is bounded to the current cleaned dataset, supported fields, and derived metrics only.",
         "Presentation edits still require section-level capability checks before they can be applied safely.",
+        *(
+            [
+                f"Semantic pack '{semantic_pack.workbook_name}' grounded {semantic_pack_match_count} fields across {len(semantic_pack_object_names)} semantic objects."
+            ]
+            if semantic_pack is not None and semantic_pack_match_count
+            else []
+        ),
         *(
             [
                 "Healthcare-first concept packs are active for facility, department, shift, acuity, complaint, disposition, payer, and claim outcome concepts."
@@ -769,6 +1048,10 @@ def build_semantic_model(
         concept_aliases=concept_aliases,
         benchmark_policies=benchmark_policies,
         supportability_notes=supportability_notes,
+        semantic_pack_name=semantic_pack.workbook_name if semantic_pack is not None else None,
+        semantic_pack_applied=semantic_pack is not None and semantic_pack_match_count > 0,
+        semantic_pack_match_count=semantic_pack_match_count,
+        semantic_pack_objects=sorted(semantic_pack_object_names),
         assumptions=[
             "Semantic roles are heuristic and should be reviewed before report planning.",
             "Numeric truth remains deterministic and is not produced by the semantic model.",

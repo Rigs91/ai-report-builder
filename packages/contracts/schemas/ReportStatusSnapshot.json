@@ -539,6 +539,23 @@
           "default": false,
           "title": "Cleaned Dataset Available",
           "type": "boolean"
+        },
+        "semantic_pack_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Pack Name"
+        },
+        "semantic_pack_available": {
+          "default": false,
+          "title": "Semantic Pack Available",
+          "type": "boolean"
         }
       },
       "required": [

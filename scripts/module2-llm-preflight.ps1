@@ -361,12 +361,23 @@ function Invoke-Module2LlmPreflight {
     Module2Preflight-WriteLog ("Module 2 strategist provider: {0}" -f $provider)
     $backendPython = Module2Preflight-ResolveBackendPython -ResolvedRepoRoot $resolvedRepoRoot
     $previousProvider = $env:MODULE2_LLM_PROVIDER
+    $previousAllowOllamaFallback = $env:MODULE2_ALLOW_OLLAMA_FALLBACK
+    $launcherFallbackConfirmed = (Module2Preflight-GetEnvValue -Name "LAUNCHER_MODULE2_FALLBACK_CONFIRMED")
+    $configuredAllowOllamaFallback = (Module2Preflight-GetEnvValue -Name "MODULE2_ALLOW_OLLAMA_FALLBACK")
+    $allowOllamaFallback = if (-not [string]::IsNullOrWhiteSpace($configuredAllowOllamaFallback)) {
+      $configuredAllowOllamaFallback
+    } elseif ($provider -eq "openai" -and $launcherFallbackConfirmed -ne "true") {
+      "false"
+    } else {
+      "true"
+    }
     $previousOpenAiKey = $env:OPENAI_API_KEY
     $previousOpenAiModel = $env:OPENAI_MODEL
     $previousOllamaBaseUrl = $env:OLLAMA_BASE_URL
     $previousOllamaModel = $env:OLLAMA_MODEL
     try {
       Module2Preflight-SetScopedProcessEnvValue -Name "MODULE2_LLM_PROVIDER" -Value $provider
+      Module2Preflight-SetScopedProcessEnvValue -Name "MODULE2_ALLOW_OLLAMA_FALLBACK" -Value $allowOllamaFallback
       if ($provider -eq "openai") {
         Module2Preflight-SetScopedProcessEnvValue -Name "OPENAI_API_KEY" -Value $apiKey
         Module2Preflight-SetScopedProcessEnvValue -Name "OPENAI_MODEL" -Value $model
@@ -382,6 +393,7 @@ function Invoke-Module2LlmPreflight {
       $payload = Module2Preflight-InvokeBackendLlmProbe -ResolvedRepoRoot $resolvedRepoRoot -BackendPython $backendPython -ModuleKey "module2" -Mode "smoke"
     } finally {
       Module2Preflight-SetScopedProcessEnvValue -Name "MODULE2_LLM_PROVIDER" -Value $previousProvider
+      Module2Preflight-SetScopedProcessEnvValue -Name "MODULE2_ALLOW_OLLAMA_FALLBACK" -Value $previousAllowOllamaFallback
       Module2Preflight-SetScopedProcessEnvValue -Name "OPENAI_API_KEY" -Value $previousOpenAiKey
       Module2Preflight-SetScopedProcessEnvValue -Name "OPENAI_MODEL" -Value $previousOpenAiModel
       Module2Preflight-SetScopedProcessEnvValue -Name "OLLAMA_BASE_URL" -Value $previousOllamaBaseUrl

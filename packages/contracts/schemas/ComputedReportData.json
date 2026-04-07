@@ -95,6 +95,7 @@
                 "datetime_diff_minutes",
                 "datetime_diff_hours",
                 "numeric_difference",
+                "numeric_greater_than_share",
                 "non_null_rate",
                 "categorical_share"
               ],

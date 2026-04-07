@@ -25,6 +25,16 @@ async def save_upload(settings: AppSettings, session_id: str, upload: UploadFile
     return file_name, saved_path
 
 
+async def save_semantic_pack_upload(settings: AppSettings, session_id: str, upload: UploadFile) -> tuple[str, Path]:
+    settings.ensure_directories()
+    session_dir = settings.semantic_pack_dir / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+    file_name = _safe_name(upload.filename or "semantic-pack.xlsx")
+    saved_path = session_dir / f"{uuid4().hex[:8]}_{file_name}"
+    saved_path.write_bytes(await upload.read())
+    return file_name, saved_path
+
+
 def copy_upload_from_path(settings: AppSettings, session_id: str, source_path: str | Path) -> tuple[str, Path]:
     settings.ensure_directories()
     source = Path(source_path)
@@ -34,6 +44,21 @@ def copy_upload_from_path(settings: AppSettings, session_id: str, source_path: s
     saved_path = session_dir / f"{uuid4().hex[:8]}_{file_name}"
     shutil.copy2(source, saved_path)
     return file_name, saved_path
+
+
+def write_semantic_pack_cache(
+    settings: AppSettings,
+    session_id: str,
+    *,
+    workbook_name: str,
+    payload: str,
+) -> Path:
+    settings.ensure_directories()
+    session_dir = settings.semantic_pack_dir / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
+    target_path = session_dir / f"{uuid4().hex[:10]}_{_safe_name(Path(workbook_name).stem)}.json"
+    target_path.write_text(payload, encoding="utf-8")
+    return target_path
 
 
 def write_cleaned_dataset(

@@ -1,7 +1,7 @@
 # Product Positioning
 
 ## Product wedge
-The MVP wedge is messy, reportable operational data where users need a trustworthy answer fast without becoming BI-tool builders.
+The product wedge is messy, reportable operational data where users need a trustworthy answer fast without becoming BI-tool builders.
 
 ## First buyer
 - Operations leaders
@@ -28,7 +28,7 @@ The MVP wedge is messy, reportable operational data where users need a trustwort
 - Every repair is logged.
 - Confidence and caveats are surfaced.
 - Metric definitions and formulas remain inspectable.
-- Methodology is visible from the first slice.
+- Methodology remains visible throughout the workflow.
 
 ## Scope discipline
 ### What the MVP does extremely well
@@ -46,7 +46,7 @@ The MVP wedge is messy, reportable operational data where users need a trustwort
 - multi-table modeling
 - live connectors and scheduled refresh
 - predictive ML suite
-- fully implemented HTML/PDF export in the first slice
+- bespoke presentation authoring beyond the guided report templates
 
 ## AI positioning
 - AI helps infer meaning, structure, and narrative wording.

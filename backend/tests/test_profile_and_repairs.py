@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
 from io import BytesIO
@@ -83,6 +84,35 @@ def _run_powershell(command: str, *, env_overrides: dict[str, str | None] | None
         text=True,
         check=False,
     )
+
+
+def test_get_settings_uses_runtime_root_override(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("AI_REPORT_BUILDER_RUNTIME_ROOT", str(tmp_path))
+
+    settings = get_settings()
+
+    assert settings.data_dir == tmp_path / "data"
+    assert settings.output_dir == tmp_path / "output"
+    assert settings.tmp_dir == tmp_path / "tmp"
+    assert settings.sqlite_path == tmp_path / "data" / "app.db"
+    assert settings.duckdb_path == tmp_path / "data" / "analytics.duckdb"
+
+
+@pytest.mark.parametrize(
+    "script_path",
+    [
+        "scripts/start-dev.ps1",
+        "scripts/run-tests.ps1",
+        "scripts/run-workflow-acceptance.ps1",
+    ],
+)
+def test_repo_managed_backend_launch_scripts_use_single_process_uvicorn(script_path: str) -> None:
+    script_text = (REPO_ROOT / script_path).read_text(encoding="utf-8")
+    uvicorn_launch = re.search(r'Start-Process[\s\S]+?"uvicorn"[\s\S]+?\)\s*`?\s*(?:-PassThru|\-RedirectStandardOutput|-PassThru)', script_text)
+
+    assert '"uvicorn"' in script_text
+    assert uvicorn_launch is not None
+    assert "--workers" not in uvicorn_launch.group(0)
 
 
 def _read_user_environment_variable(name: str) -> str:
@@ -1217,6 +1247,7 @@ def test_openai_repair_strategist_parses_responses_api_payload(monkeypatch) -> N
 
 def test_ollama_repair_strategist_checks_tags_and_parses_chat_payload(monkeypatch) -> None:
     calls: list[tuple[str, str]] = []
+    payloads: list[dict[str, object]] = []
 
     class _StubClient:
         def __init__(self, *args, **kwargs) -> None:  # noqa: D401 - test stub
@@ -1234,6 +1265,7 @@ def test_ollama_repair_strategist_checks_tags_and_parses_chat_payload(monkeypatc
 
         def post(self, url, *, json=None):
             calls.append(("POST", url))
+            payloads.append(json)
             assert json["model"] == "llama3.1:8b"
             return _StubHttpxResponse(
                 200,
@@ -1259,14 +1291,76 @@ def test_ollama_repair_strategist_checks_tags_and_parses_chat_payload(monkeypatc
             )
 
     monkeypatch.setattr(repair_strategist_service.httpx, "Client", _StubClient)
+    monkeypatch.setenv("WORKFLOW_ACCEPTANCE_MODE", "true")
+    monkeypatch.setenv("MODULE2_OLLAMA_SEED", "20260405")
     strategist = OllamaRepairStrategist(base_url="http://localhost:11434", model_name="llama3.1:8b")
     result = strategist.generate_strategy(_strategy_request())
 
     assert calls[0] == ("GET", "http://localhost:11434/api/tags")
     assert calls[1] == ("POST", "http://localhost:11434/api/chat")
+    assert payloads[0]["keep_alive"] == "15m"
+    assert payloads[0]["options"]["temperature"] == 0
+    assert payloads[0]["options"]["num_ctx"] == 8192
+    assert payloads[0]["options"]["top_k"] == 30
+    assert payloads[0]["options"]["top_p"] == 0.85
+    assert payloads[0]["options"]["repeat_penalty"] == 1.05
+    assert payloads[0]["options"]["seed"] == 20260405
+    assert "local report workflow" in payloads[0]["messages"][0]["content"]
+    prompt_payload = json.loads(payloads[0]["messages"][1]["content"])
+    assert prompt_payload["candidate_actions"][0]["action_id"] == "trim-payer"
+    assert prompt_payload["candidate_actions"][0]["preview_summary"] == "Trims payer whitespace."
+    assert "downstream_impact" not in prompt_payload["candidate_actions"][0]
     assert result.strategy_provider == "ollama"
     assert result.strategy_model == "llama3.1:8b"
     assert result.recommended_action_ids == ["trim-payer"]
+
+
+def test_ollama_repair_strategist_recovers_from_invalid_json_with_deterministic_plan(monkeypatch) -> None:
+    calls: list[tuple[str, str]] = []
+
+    class _StubClient:
+        def __init__(self, *args, **kwargs) -> None:  # noqa: D401 - test stub
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb) -> bool:
+            return False
+
+        def get(self, url):
+            calls.append(("GET", url))
+            return _StubHttpxResponse(200, {"models": [{"name": "qwen2.5:14b"}]})
+
+        def post(self, url, *, json=None):
+            calls.append(("POST", url))
+            return _StubHttpxResponse(
+                200,
+                {
+                    "message": {
+                        "content": (
+                            '{"strategy_status":"ready","strategy_provider":"ollama","strategy_model":"qwen2.5:14b",'
+                            '"strategy_summary":["Partial local response"],"grouped_themes":[{"title":"Structural Cleanup",'
+                            '"summary":"Trim noisy labels.","action_ids":["trim-payer"]}],"recommended_action_ids":["trim-payer"],'
+                            '"review_required_action_ids":['
+                        )
+                    }
+                },
+            )
+
+    monkeypatch.setattr(repair_strategist_service.httpx, "Client", _StubClient)
+
+    strategist = OllamaRepairStrategist(base_url="http://localhost:11434", model_name="qwen2.5:14b")
+    result = strategist.generate_strategy(_strategy_request())
+
+    assert calls[0] == ("GET", "http://localhost:11434/api/tags")
+    assert calls[1] == ("POST", "http://localhost:11434/api/chat")
+    assert result.strategy_provider == "ollama"
+    assert result.strategy_model == "qwen2.5:14b"
+    assert result.strategy_status == "ready"
+    assert result.recommended_action_ids == ["trim-payer"]
+    assert any("deterministic recovery" in item.lower() for item in result.operator_summary)
+    assert any("invalid" in item.lower() for item in result.notes)
 
 
 def test_ollama_repair_strategist_wraps_connectivity_failures_as_value_error(monkeypatch) -> None:
@@ -1393,6 +1487,17 @@ def test_resolve_repair_strategist_provider_blocks_when_ollama_fails_and_openai_
     assert "install the configured ollama model" in (exc_info.value.retry_hint or "").lower()
 
 
+def test_module2_local_best_quality_defaults_to_qwen14_and_disables_fallback(monkeypatch) -> None:
+    monkeypatch.setenv("LAUNCHER_AI_PRESET", "local_best_quality")
+    monkeypatch.setenv("LAUNCHER_DESIRED_MODULE2_PROVIDER", "ollama")
+    monkeypatch.delenv("MODULE2_OLLAMA_MODEL", raising=False)
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    monkeypatch.delenv("MODULE2_ALLOW_OLLAMA_FALLBACK", raising=False)
+
+    assert repair_strategist_service._ollama_model_name() == "qwen2.5:14b"
+    assert repair_strategist_service._module2_allow_ollama_fallback() is False
+
+
 def test_repair_plan_records_provider_fallback_metadata(monkeypatch) -> None:
     monkeypatch.setattr(repair, "create_repair_strategist_provider", lambda: _FallbackMetadataRepairStrategistProvider())
     loaded = profiling.load_dataset(dataset_path("messy_operations"))
@@ -1410,7 +1515,7 @@ def test_repair_plan_records_provider_fallback_metadata(monkeypatch) -> None:
     assert any("preferred module 2 strategist ollama" in item.lower() for item in repair_plan.warnings)
 
 
-def test_module2_preflight_uses_ollama_backup_when_openai_key_is_missing() -> None:
+def test_module2_preflight_blocks_when_openai_key_is_missing_without_confirmed_fallback() -> None:
     result = _run_powershell(
         ". .\\scripts\\module2-llm-preflight.ps1; "
         "$result = Invoke-Module2LlmPreflight -RepoRoot (Get-Location).Path -FailureMode SoftFail; "
@@ -1427,10 +1532,10 @@ def test_module2_preflight_uses_ollama_backup_when_openai_key_is_missing() -> No
 
     assert result.returncode == 0
     payload = json.loads(result.stdout.strip())
-    assert payload["status"] == "fallback"
-    assert payload["provider"] == "ollama"
+    assert payload["status"] == "blocked"
+    assert payload["provider"] == "openai"
     assert payload["preferred_provider"] == "openai"
-    assert "OpenAI API key is not configured" in payload["fallback_reason"]
+    assert "openai" in (payload["message"] or "").lower()
     assert payload["retry_hint"]
 
 
@@ -1544,7 +1649,7 @@ $result = Invoke-Module2LlmPreflight -RepoRoot (Get-Location).Path -FailureMode 
     assert "setup-openai" in payload["retry_hint"]
 
 
-def test_module2_preflight_hardfail_allows_ollama_backup_when_key_is_missing() -> None:
+def test_module2_preflight_hardfail_blocks_when_key_is_missing_without_confirmed_fallback() -> None:
     result = _run_powershell(
         ". .\\scripts\\module2-llm-preflight.ps1; "
         "Invoke-Module2LlmPreflight -RepoRoot (Get-Location).Path -FailureMode HardFail",
@@ -1558,10 +1663,10 @@ def test_module2_preflight_hardfail_allows_ollama_backup_when_key_is_missing() -
         },
     )
 
-    assert result.returncode == 0
+    assert result.returncode != 0
     combined_output = "\n".join(part for part in [result.stdout, result.stderr] if part)
+    assert "openai" in combined_output.lower()
     assert "fallback" in combined_output.lower()
-    assert "ollama" in combined_output.lower()
 
 
 def test_sample_encounter_workbook_auto_resolves_to_healthcare_lens() -> None:
@@ -1698,8 +1803,8 @@ $result = Invoke-Module2LlmPreflight -RepoRoot (Get-Location).Path -FailureMode 
 
     assert result.returncode == 0
     payload = json.loads(result.stdout.strip())
-    assert payload["status"] == "fallback"
-    assert payload["provider"] == "ollama"
+    assert payload["status"] == "blocked"
+    assert payload["provider"] == "openai"
     assert payload["preferred_provider"] == "openai"
 
 
@@ -1829,6 +1934,46 @@ def test_resolve_runtime_falls_back_to_ollama_when_openai_models_are_denied(monk
     assert "OpenAI" in (resolution.retry_hint or "")
 
 
+def test_resolve_runtime_blocks_when_local_ollama_lock_disables_openai_fallback(monkeypatch) -> None:
+    monkeypatch.setattr(
+        provider_runtime,
+        "probe_ollama_model",
+        lambda **_: provider_runtime.ModelProbe(
+            provider="ollama",
+            model_name="qwen2.5:14b",
+            available=False,
+            issue_kind="model_missing",
+            message="Ollama model 'qwen2.5:14b' is not installed.",
+            retry_hint="Pull qwen2.5:14b in Ollama, then retry.",
+        ),
+    )
+    monkeypatch.setattr(
+        provider_runtime,
+        "probe_openai_model",
+        lambda *, model_name, **_: provider_runtime.ModelProbe(
+            provider="openai",
+            model_name=model_name,
+            available=True,
+            issue_kind="ready",
+        ),
+    )
+
+    resolution = provider_runtime.resolve_runtime(
+        desired_provider="ollama",
+        desired_model="qwen2.5:14b",
+        openai_api_key="test-key",
+        openai_model_candidates=["gpt-5.4-mini", "gpt-5.1"],
+        ollama_base_url="http://127.0.0.1:11434",
+        ollama_model="qwen2.5:14b",
+        allow_openai_fallback=False,
+    )
+
+    assert resolution.status == "blocked"
+    assert resolution.effective_provider is None
+    assert resolution.fallback_reason == "Ollama model 'qwen2.5:14b' is not installed."
+    assert resolution.retry_hint == "Pull qwen2.5:14b in Ollama, then retry."
+
+
 def test_launcher_ai_selection_allows_mixed_openai_and_ollama_without_count_crash() -> None:
     command = r"""
 function Get-ResolvedEnvValue {
@@ -1878,7 +2023,10 @@ $advanced = New-AdvancedLauncherSelection `
 [pscustomobject]@{
   recommended_cost_note = (Get-LauncherPresetSelection -PresetKey "recommended_quality_cost").cost_note
   lower_cost_note = (Get-LauncherPresetSelection -PresetKey "lower_cost").cost_note
-  local_cost_note = (Get-LauncherPresetSelection -PresetKey "local_ollama").cost_note
+  local_cost_note = (Get-LauncherPresetSelection -PresetKey "local_fast_fallback").cost_note
+  best_quality_note = (Get-LauncherPresetSelection -PresetKey "local_best_quality").quality_note
+  fast_module3_model = (Get-LauncherPresetSelection -PresetKey "local_fast_fallback").module3.model
+  best_module3_model = (Get-LauncherPresetSelection -PresetKey "local_best_quality").module3.model
   advanced_label = $advanced.preset_label
 } | ConvertTo-Json -Compress
 """
@@ -1890,6 +2038,9 @@ $advanced = New-AdvancedLauncherSelection `
     assert "$0.018" in payload["recommended_cost_note"]
     assert "$0.014" in payload["lower_cost_note"]
     assert "zero for this launch" in payload["local_cost_note"].lower()
+    assert "strongest local tier" in payload["best_quality_note"].lower()
+    assert payload["fast_module3_model"] == "phi4:14b"
+    assert payload["best_module3_model"] == "qwen2.5:14b"
     assert payload["advanced_label"] == "Advanced"
 
 
@@ -2002,6 +2153,343 @@ $selection = [pscustomobject]@{
     assert payload["runnable"] is False
     assert payload["prompt_count"] == 1
     assert payload["install_count"] == 0
+
+
+def test_launcher_ai_selection_validates_exact_best_quality_ollama_model() -> None:
+    command = r"""
+$script:checkedModels = @()
+$script:lastPromptTitle = ""
+function Get-ResolvedEnvValue {
+  param([string]$Name)
+  return $null
+}
+function Test-OllamaModelInstalled {
+  param([string]$ModelName)
+  $script:checkedModels += $ModelName
+  return ($ModelName -eq "qwen2.5:14b")
+}
+function Read-MenuChoice {
+  param([string]$Title, [object[]]$Options, [int]$DefaultIndex)
+  $script:lastPromptTitle = $Title
+  return [pscustomobject]@{ index = 2; label = "Back to provider selection" }
+}
+function Install-OllamaModel {
+  param([string]$ModelName)
+  throw "Install-OllamaModel should not be called when the user backs out."
+}
+. .\scripts\launcher-ai-selection.ps1
+$selection = Get-LauncherPresetSelection -PresetKey "local_best_quality"
+[pscustomobject]@{
+  runnable = (Ensure-LauncherSelectionIsRunnable -Selection $selection)
+  checked_models = @($script:checkedModels)
+  prompt_title = $script:lastPromptTitle
+} | ConvertTo-Json -Compress
+"""
+
+    result = _run_powershell(command)
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout.strip())
+    assert payload["runnable"] is False
+    assert "qwen2.5:14b" in payload["checked_models"]
+    assert "qwen2.5:32b" in payload["checked_models"]
+    assert "qwen2.5:32b" in payload["prompt_title"]
+
+
+def test_launcher_ai_selection_blocks_when_runtime_smoke_fails_for_local_best_quality() -> None:
+    command = r"""
+$script:runtimeChecks = @()
+$script:lastPromptTitle = ""
+function Get-ResolvedEnvValue {
+  param([string]$Name)
+  return $null
+}
+function Test-OllamaModelInstalled {
+  param([string]$ModelName)
+  return $true
+}
+function Read-MenuChoice {
+  param([string]$Title, [object[]]$Options, [int]$DefaultIndex)
+  $script:lastPromptTitle = $Title
+  return [pscustomobject]@{ index = 2; label = "Back to provider selection" }
+}
+function Install-OllamaModel {
+  param([string]$ModelName)
+  throw "Install-OllamaModel should not be called when runtime smoke fails."
+}
+. .\scripts\launcher-ai-selection.ps1
+function Test-LauncherOllamaRuntimeReady {
+  param([string]$ModuleKey, [string]$BaseUrl, [string]$ModelName)
+  $script:runtimeChecks += ("{0}:{1}" -f $ModuleKey, $ModelName)
+  if ($ModelName -eq "qwen2.5:32b") {
+    return [pscustomobject]@{
+      available = $false
+      message = "qwen2.5:32b failed the local smoke probe."
+      retry_hint = "Retry after Ollama is responsive."
+    }
+  }
+  return [pscustomobject]@{
+    available = $true
+    message = $null
+    retry_hint = $null
+  }
+}
+$selection = Get-LauncherPresetSelection -PresetKey "local_best_quality"
+[pscustomobject]@{
+  runnable = (Ensure-LauncherSelectionIsRunnable -Selection $selection)
+  runtime_checks = @($script:runtimeChecks)
+  prompt_title = $script:lastPromptTitle
+} | ConvertTo-Json -Compress
+"""
+
+    result = _run_powershell(command)
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout.strip().splitlines()[-1])
+    assert payload["runnable"] is False
+    assert "module2:qwen2.5:14b" in payload["runtime_checks"]
+    assert "module4:qwen2.5:32b" in payload["runtime_checks"]
+    assert "qwen2.5:32b" in payload["prompt_title"]
+
+
+def test_setup_ollama_backup_scopes_smoke_checks_to_requested_modules() -> None:
+    command = r"""
+. .\scripts\setup-ollama-backup.ps1
+function Backup-WriteMessage {
+  param([string]$Message, [string]$Level = "INFO")
+}
+function Backup-ResolveBackendPython {
+  param([string]$ResolvedRepoRoot)
+  return "C:\mock\python.exe"
+}
+function Backup-GetOllamaCommand {
+  return [pscustomobject]@{ Source = "C:\mock\ollama.exe" }
+}
+function Backup-TestOllamaModelInstalled {
+  param([string]$BaseUrl, [string]$ModelName)
+  return [pscustomobject]@{
+    installed = $true
+    installed_models = @("phi4:14b")
+    message = ""
+  }
+}
+$script:probed = @()
+function Backup-SetScopedProcessEnvValue {
+  param([string]$Name, [string]$Value)
+}
+function Backup-InvokeBackendLlmProbe {
+  param([string]$ResolvedRepoRoot, [string]$BackendPython, [string]$ModuleKey, [string]$Mode)
+  $script:probed += $ModuleKey
+  return [pscustomobject]@{
+    module = $ModuleKey
+    status = "ready"
+    effective_provider = "ollama"
+    effective_model = "phi4:14b"
+  }
+}
+$result = Invoke-OllamaBackupSetup -ResolvedRepoRoot (Get-Location).Path -FailureMode HardFail -SkipInstallPrompt -ModuleKeys @("module3")
+[pscustomobject]@{
+  probed = @($script:probed)
+  summary = @($result.summary)
+} | ConvertTo-Json -Depth 5 -Compress
+"""
+
+    result = _run_powershell(command)
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout.strip().splitlines()[-1])
+    assert payload["probed"] == ["module3"]
+    assert any("Module 3 smoke" in item for item in payload["summary"])
+
+
+def test_run_me_skips_ollama_backup_for_clean_openai_launch() -> None:
+    command = r"""
+. .\scripts\run-me.ps1
+$script:backupCalls = 0
+$script:allowFlags = @{}
+function Resolve-ModuleSelectionRuntime {
+  param([string]$ModuleKey, [object]$ModuleSelection, [bool]$AllowOllamaFallback = $true, [switch]$AllowBlockedResult)
+  $script:allowFlags[$ModuleKey] = $AllowOllamaFallback
+  return [pscustomobject]@{
+    provider = $ModuleSelection.provider
+    model = $ModuleSelection.model
+    desired_provider = $ModuleSelection.provider
+    desired_model = $ModuleSelection.model
+    status = "ready"
+    fallback_reason = $null
+    retry_hint = $null
+  }
+}
+function Invoke-OllamaBackupSetup {
+  param([string]$ResolvedRepoRoot, [string]$FailureMode, [switch]$SkipInstallPrompt, [string[]]$ModuleKeys)
+  $script:backupCalls += 1
+  return [pscustomobject]@{ summary = @("unexpected backup call") }
+}
+$selection = [pscustomobject]@{
+  preset_key = "recommended_quality_cost"
+  preset_label = "Recommended quality/cost"
+  cost_note = "cost"
+  quality_note = "quality"
+  module2 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4-mini" }
+  module3 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4-mini" }
+  module4 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4" }
+}
+$resolved = Resolve-EffectiveLauncherSelection -Selection $selection
+[pscustomobject]@{
+  backup_calls = $script:backupCalls
+  module2_allow = $script:allowFlags["module2"]
+  module3_allow = $script:allowFlags["module3"]
+  module4_allow = $script:allowFlags["module4"]
+  module4_provider = $resolved.module4.provider
+} | ConvertTo-Json -Compress
+"""
+
+    result = _run_powershell(command)
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout.strip().splitlines()[-1])
+    assert payload["backup_calls"] == 0
+    assert payload["module2_allow"] is False
+    assert payload["module3_allow"] is False
+    assert payload["module4_allow"] is False
+    assert payload["module4_provider"] == "openai"
+
+
+def test_run_me_confirms_before_openai_falls_back_to_ollama() -> None:
+    command = r"""
+. .\scripts\run-me.ps1
+$script:backupModuleKeys = @()
+function Resolve-ModuleSelectionRuntime {
+  param([string]$ModuleKey, [object]$ModuleSelection, [bool]$AllowOllamaFallback = $true, [switch]$AllowBlockedResult)
+  if ($ModuleSelection.provider -eq "ollama") {
+    return [pscustomobject]@{
+      provider = "ollama"
+      model = "phi4:14b"
+      desired_provider = "ollama"
+      desired_model = "phi4:14b"
+      status = "ready"
+      fallback_reason = $null
+      retry_hint = $null
+    }
+  }
+  if ($ModuleKey -eq "module3") {
+    return [pscustomobject]@{
+      provider = $null
+      model = $null
+      desired_provider = "openai"
+      desired_model = "gpt-5.4-mini"
+      status = "blocked"
+      fallback_reason = "insufficient_quota"
+      retry_hint = "Confirm the OpenAI billing state."
+    }
+  }
+  return [pscustomobject]@{
+    provider = "openai"
+    model = $ModuleSelection.model
+    desired_provider = "openai"
+    desired_model = $ModuleSelection.model
+    status = "ready"
+    fallback_reason = $null
+    retry_hint = $null
+  }
+}
+function Read-MenuChoice {
+  param([string]$Title, [object[]]$Options, [int]$DefaultIndex)
+  return [pscustomobject]@{ index = 1; label = "Use Ollama for affected modules" }
+}
+function Invoke-OllamaBackupSetup {
+  param([string]$ResolvedRepoRoot, [string]$FailureMode, [switch]$SkipInstallPrompt, [string[]]$ModuleKeys)
+  $script:backupModuleKeys = @($ModuleKeys)
+  return [pscustomobject]@{ summary = @("backup ok") }
+}
+$selection = [pscustomobject]@{
+  preset_key = "recommended_quality_cost"
+  preset_label = "Recommended quality/cost"
+  cost_note = "cost"
+  quality_note = "quality"
+  module2 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4-mini" }
+  module3 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4-mini" }
+  module4 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4" }
+}
+$resolved = Resolve-EffectiveLauncherSelection -Selection $selection
+[pscustomobject]@{
+  backup_keys = @($script:backupModuleKeys)
+  module3_provider = $resolved.module3.provider
+  module3_desired_provider = $resolved.module3.desired_provider
+  module3_fallback_confirmed = $resolved.module3.fallback_confirmed
+  module3_fallback_reason = $resolved.module3.fallback_reason
+} | ConvertTo-Json -Compress
+"""
+
+    result = _run_powershell(command)
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout.strip().splitlines()[-1])
+    assert payload["backup_keys"] == ["module3"]
+    assert payload["module3_provider"] == "ollama"
+    assert payload["module3_desired_provider"] == "openai"
+    assert payload["module3_fallback_confirmed"] is True
+    assert payload["module3_fallback_reason"] == "insufficient_quota"
+
+
+def test_run_me_returns_to_selection_when_fallback_is_declined() -> None:
+    command = r"""
+. .\scripts\run-me.ps1
+$script:backupCalls = 0
+function Resolve-ModuleSelectionRuntime {
+  param([string]$ModuleKey, [object]$ModuleSelection, [bool]$AllowOllamaFallback = $true, [switch]$AllowBlockedResult)
+  if ($ModuleKey -eq "module4") {
+    return [pscustomobject]@{
+      provider = $null
+      model = $null
+      desired_provider = "openai"
+      desired_model = "gpt-5.4"
+      status = "blocked"
+      fallback_reason = "insufficient_quota"
+      retry_hint = "Confirm the OpenAI billing state."
+    }
+  }
+  return [pscustomobject]@{
+    provider = "openai"
+    model = $ModuleSelection.model
+    desired_provider = "openai"
+    desired_model = $ModuleSelection.model
+    status = "ready"
+    fallback_reason = $null
+    retry_hint = $null
+  }
+}
+function Read-MenuChoice {
+  param([string]$Title, [object[]]$Options, [int]$DefaultIndex)
+  return [pscustomobject]@{ index = 2; label = "Back to provider selection" }
+}
+function Invoke-OllamaBackupSetup {
+  param([string]$ResolvedRepoRoot, [string]$FailureMode, [switch]$SkipInstallPrompt, [string[]]$ModuleKeys)
+  $script:backupCalls += 1
+  throw "backup should not run when fallback is declined"
+}
+$selection = [pscustomobject]@{
+  preset_key = "recommended_quality_cost"
+  preset_label = "Recommended quality/cost"
+  cost_note = "cost"
+  quality_note = "quality"
+  module2 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4-mini" }
+  module3 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4-mini" }
+  module4 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4" }
+}
+$resolved = Resolve-EffectiveLauncherSelection -Selection $selection
+[pscustomobject]@{
+  returned_to_selection = ($null -eq $resolved)
+  backup_calls = $script:backupCalls
+} | ConvertTo-Json -Compress
+"""
+
+    result = _run_powershell(command)
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout.strip().splitlines()[-1])
+    assert payload["returned_to_selection"] is True
+    assert payload["backup_calls"] == 0
 
 
 def test_setup_openai_rejects_invalid_key_without_persisting_user_env() -> None:
@@ -3615,3 +4103,277 @@ def test_healthcare_showcase_upload_generates_four_grounded_report_suggestions(m
     combined_questions = " ".join(str(item["question"]).lower() for item in suggestions)
     assert any(token in combined_questions for token in ("stay", "wait", "boarding"))
     assert any(token in combined_questions for token in ("payer", "insurance", "complaint", "disposition", "left without being seen", "lwbs"))
+
+
+def _payer_aligned_suggestion_batch() -> report_contract_planner_service.ReportSuggestionBatchResult:
+    return report_contract_planner_service.ReportSuggestionBatchResult(
+        status="ready",
+        batch_id="payer-aligned-batch",
+        notes=["Generated payer-aligned suggestions."],
+        suggestions=[
+            report_contract_planner_service.SuggestedReportQuestion(
+                question="Which payer-plan combinations are driving the largest balance and denial burden?",
+                why_it_matters="Valid because the workbook includes payer, plan, balance, and denial fields that support a direct burden comparison.",
+                primary_metric_kind="raw",
+                primary_measure="bal_amt",
+                evidence_fields=["insurance_type", "plan_name", "bal_amt", "denial_flag"],
+                grounding_confidence="high",
+                uses_derived_metric=False,
+                default_decision_summary="Show which payer-plan segments carry the largest unpaid balance and denial burden.",
+                default_story_title="Payer-plan balance and denial burden",
+                default_analysis_type="comparison",
+                default_report_mode="executive",
+                suggested_section_intent="Lead with the payer-plan segments carrying the largest balance and denial burden.",
+                suggested_visual_families=["horizontal_bar", "ranked_table"],
+                reportability_score=0.96,
+                suggestion_batch_id="payer-aligned-batch",
+            ),
+            report_contract_planner_service.SuggestedReportQuestion(
+                question="How do denial pressure and outstanding balance differ across payers?",
+                why_it_matters="Valid because payer, denial, and balance fields are available for a direct revenue-cycle comparison.",
+                primary_metric_kind="raw",
+                primary_measure="bal_amt",
+                evidence_fields=["insurance_type", "denial_flag", "bal_amt"],
+                grounding_confidence="high",
+                uses_derived_metric=False,
+                default_decision_summary="Compare payer-level balance exposure with denial pressure.",
+                default_story_title="Payer balance exposure and denial pressure",
+                default_analysis_type="comparison",
+                default_report_mode="executive",
+                suggested_section_intent="Compare balance exposure and denial burden across payers.",
+                suggested_visual_families=["horizontal_bar", "grouped_bar_chart"],
+                reportability_score=0.95,
+                suggestion_batch_id="payer-aligned-batch",
+            ),
+            report_contract_planner_service.SuggestedReportQuestion(
+                question="Which claim statuses or denial patterns are reinforcing the highest payer-plan balances?",
+                why_it_matters="Valid because the workbook includes plan, balance, and claim outcome fields needed to isolate the largest exposures.",
+                primary_metric_kind="raw",
+                primary_measure="bal_amt",
+                evidence_fields=["insurance_type", "plan_name", "denial_flag", "bal_amt"],
+                grounding_confidence="high",
+                uses_derived_metric=False,
+                default_decision_summary="Show which denial or claim-status patterns are reinforcing the biggest payer-plan balances.",
+                default_story_title="Denial patterns behind payer-plan balances",
+                default_analysis_type="diagnostic",
+                default_report_mode="executive",
+                suggested_section_intent="Connect payer-plan balances to denial and claim-status patterns.",
+                suggested_visual_families=["horizontal_bar", "ranked_table"],
+                reportability_score=0.94,
+                suggestion_batch_id="payer-aligned-batch",
+            ),
+        ],
+    )
+
+
+def test_local_locked_report_contract_draft_reuses_grounded_guided_suggestions(monkeypatch) -> None:
+    monkeypatch.setenv("LAUNCHER_AI_PRESET", "local_best_quality")
+    monkeypatch.setenv("MODULE3_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("MODULE3_OLLAMA_MODEL", "qwen2.5:14b")
+    monkeypatch.setattr(repair, "create_repair_strategist_provider", lambda: _StubRepairStrategistProvider())
+
+    class _StubLocalPlanner:
+        provider_name = "ollama"
+        model_name = "qwen2.5:14b"
+        preferred_provider = "ollama"
+        preferred_model = "qwen2.5:14b"
+        effective_provider = "ollama"
+        effective_model = "qwen2.5:14b"
+        fallback_reason = None
+        retry_hint = None
+        runtime_retry_attempts = 0
+
+        def draft_report_contract(self, request):
+            return FixtureReportContractPlanner().draft_report_contract(request)
+
+    suggestion_generation_calls = 0
+
+    def _stub_suggestion_batch(*_args, **_kwargs):
+        nonlocal suggestion_generation_calls
+        suggestion_generation_calls += 1
+        return _payer_aligned_suggestion_batch()
+
+    monkeypatch.setattr(
+        report_contract_planner_service,
+        "create_report_contract_planner_provider",
+        lambda: _StubLocalPlanner(),
+    )
+    monkeypatch.setattr(SessionStore, "_generate_suggestion_batch_with_provider", _stub_suggestion_batch)
+
+    client = TestClient(app)
+    session_response = client.post("/api/sessions")
+    session_response.raise_for_status()
+    session_id = session_response.json()["session"]["session_id"]
+
+    with sample_dataset_path("healthcare_showcase_1000.xlsx").open("rb") as handle:
+        upload_response = client.post(
+            f"/api/sessions/{session_id}/upload",
+            files={"file": ("healthcare_showcase_1000.xlsx", handle, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    upload_response.raise_for_status()
+
+    client.get(f"/api/sessions/{session_id}/profile").raise_for_status()
+    repair_plan_response = client.post(f"/api/sessions/{session_id}/repair-plan")
+    repair_plan_response.raise_for_status()
+    actions = repair_plan_response.json()["repair_plan"]["actions"]
+    decisions = []
+    for item in actions:
+        if item.get("decision_mode") == "modeling_status":
+            decisions.append(
+                {
+                    "action_id": str(item["action_id"]),
+                    "modeling_status": str(item.get("recommended_modeling_status") or "modeled"),
+                }
+            )
+        else:
+            decisions.append({"action_id": str(item["action_id"]), "decision": "apply"})
+
+    approval_response = client.post(
+        f"/api/sessions/{session_id}/repair-approval",
+        json={"action_decisions": decisions},
+    )
+    approval_response.raise_for_status()
+
+    initial_suggestions_response = client.post(
+        f"/api/sessions/{session_id}/report-suggestions",
+        json={"prompt": "Suggest the strongest grounded report questions this dataset can answer.", "desired_count": 3},
+    )
+    initial_suggestions_response.raise_for_status()
+    initial_batch_id = next(
+        (
+            item["suggestion_batch_id"]
+            for item in initial_suggestions_response.json()["report_contract"]["suggested_questions"]
+            if item.get("suggestion_batch_id")
+        ),
+        None,
+    )
+    refreshed_response = client.post(
+        f"/api/sessions/{session_id}/report-suggestions",
+        json={
+            "prompt": "Which payer-plan combinations are driving the largest balance and denial burden?",
+            "desired_count": 4,
+            "prior_batch_id": initial_batch_id,
+        },
+    )
+    refreshed_response.raise_for_status()
+
+    draft_response = client.post(
+        f"/api/sessions/{session_id}/report-contract/draft",
+        json={"prompt": "Which payer-plan combinations are driving the largest balance and denial burden?"},
+    )
+    draft_response.raise_for_status()
+    payload = _wait_for_report_contract(client, session_id)
+
+    assert payload["run_state"]["status"] != "blocked"
+    assert payload["report_contract"]["status"] in {"draft", "needs_input", "confirmed"}
+    assert payload["report_contract"]["primary_measure"] == "bal_amt"
+    assert len(payload["report_contract"]["suggested_questions"]) >= 3
+    assert suggestion_generation_calls == 1
+    assert any(
+        "reused the current guided question set" in str(note).lower()
+        for note in payload["report_contract"]["quality_notes"]
+    )
+
+
+def test_local_locked_report_contract_draft_refocuses_when_visible_questions_are_generic(monkeypatch) -> None:
+    monkeypatch.setenv("LAUNCHER_AI_PRESET", "local_best_quality")
+    monkeypatch.setenv("MODULE3_LLM_PROVIDER", "ollama")
+    monkeypatch.setenv("MODULE3_OLLAMA_MODEL", "qwen2.5:14b")
+    monkeypatch.setattr(repair, "create_repair_strategist_provider", lambda: _StubRepairStrategistProvider())
+
+    class _StubLocalPlanner:
+        provider_name = "ollama"
+        model_name = "qwen2.5:14b"
+        preferred_provider = "ollama"
+        preferred_model = "qwen2.5:14b"
+        effective_provider = "ollama"
+        effective_model = "qwen2.5:14b"
+        fallback_reason = None
+        retry_hint = None
+        runtime_retry_attempts = 0
+
+        def draft_report_contract(self, request):
+            return FixtureReportContractPlanner().draft_report_contract(request)
+
+    suggestion_generation_calls = 0
+
+    def _stub_suggestion_batch(*_args, **_kwargs):
+        nonlocal suggestion_generation_calls
+        suggestion_generation_calls += 1
+        return _payer_aligned_suggestion_batch()
+
+    monkeypatch.setattr(
+        report_contract_planner_service,
+        "create_report_contract_planner_provider",
+        lambda: _StubLocalPlanner(),
+    )
+    monkeypatch.setattr(SessionStore, "_generate_suggestion_batch_with_provider", _stub_suggestion_batch)
+
+    client = TestClient(app)
+    session_response = client.post("/api/sessions")
+    session_response.raise_for_status()
+    session_id = session_response.json()["session"]["session_id"]
+
+    with sample_dataset_path("healthcare_showcase_1000.xlsx").open("rb") as handle:
+        upload_response = client.post(
+            f"/api/sessions/{session_id}/upload",
+            files={"file": ("healthcare_showcase_1000.xlsx", handle, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        )
+    upload_response.raise_for_status()
+
+    client.get(f"/api/sessions/{session_id}/profile").raise_for_status()
+    repair_plan_response = client.post(f"/api/sessions/{session_id}/repair-plan")
+    repair_plan_response.raise_for_status()
+    actions = repair_plan_response.json()["repair_plan"]["actions"]
+    decisions = []
+    for item in actions:
+        if item.get("decision_mode") == "modeling_status":
+            decisions.append(
+                {
+                    "action_id": str(item["action_id"]),
+                    "modeling_status": str(item.get("recommended_modeling_status") or "modeled"),
+                }
+            )
+        else:
+            decisions.append({"action_id": str(item["action_id"]), "decision": "apply"})
+
+    approval_response = client.post(
+        f"/api/sessions/{session_id}/repair-approval",
+        json={"action_decisions": decisions},
+    )
+    approval_response.raise_for_status()
+
+    initial_suggestions_response = client.post(
+        f"/api/sessions/{session_id}/report-suggestions",
+        json={"prompt": "Suggest the strongest grounded report questions this dataset can answer.", "desired_count": 3},
+    )
+    initial_suggestions_response.raise_for_status()
+    initial_questions = [
+        item["question"]
+        for item in initial_suggestions_response.json()["report_contract"]["suggested_questions"]
+    ]
+    assert any("patient segments" in question.lower() or "staying overall" in question.lower() for question in initial_questions)
+    assert any("how long are patients staying overall" in question.lower() for question in initial_questions)
+    assert suggestion_generation_calls == 0
+
+    draft_response = client.post(
+        f"/api/sessions/{session_id}/report-contract/draft",
+        json={"prompt": "Which payer-plan combinations are driving the largest balance and denial burden?"},
+    )
+    draft_response.raise_for_status()
+    payload = _wait_for_report_contract(client, session_id)
+
+    assert payload["run_state"]["status"] != "blocked"
+    assert payload["report_contract"]["status"] in {"draft", "needs_input", "confirmed"}
+    assert payload["report_contract"]["primary_measure"] == "bal_amt"
+    assert suggestion_generation_calls == 0
+    contract_questions = [item["question"] for item in payload["report_contract"]["suggested_questions"]]
+    assert any("how do denial pressure and outstanding balance differ across payers" in question.lower() for question in contract_questions)
+    assert any(
+        "refocused the question set for the selected prompt" in str(note).lower()
+        for note in payload["report_contract"]["quality_notes"]
+    )
+    assert not any(
+        "reused the current guided question set" in str(note).lower()
+        for note in payload["report_contract"]["quality_notes"]
+    )

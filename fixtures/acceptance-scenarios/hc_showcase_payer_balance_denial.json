@@ -14,7 +14,13 @@
     "export_pdf": true,
     "expected_domain": "healthcare",
     "expected_entity": "healthcare_encounter",
-    "expected_lead_metric_ids": [],
+    "expected_lead_metric_ids": ["bal_amt"],
+    "forbidden_primary_metric_ids": [
+      "avg_time_to_provider",
+      "ed_length_of_stay",
+      "left_without_being_seen_rate",
+      "record_count"
+    ],
     "allow_record_count_primary": false,
     "allowed_primary_visual_kinds": [
       "waterfall_chart",
@@ -25,6 +31,15 @@
       "matrix_table"
     ],
     "requires_chart_capable_primary": true,
-    "expected_section_terms": ["payer", "plan", "balance", "denial"]
+    "expected_section_terms": ["payer", "plan", "balance", "denial"],
+    "expected_section_term_match_min": 3,
+    "visible_suggestion_focus_terms": ["balance", "denial"],
+    "required_topic_terms_all": ["payer", "balance", "denial"],
+    "required_rendered_terms_all": ["denial"],
+    "require_module3_suggestions_min": 3,
+    "require_question_opportunities_min": 4,
+    "require_report_sections_min": 2,
+    "require_runtime_metadata": true,
+    "fail_on_narrative_warn": true
   }
 }

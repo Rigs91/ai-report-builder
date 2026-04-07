@@ -12,11 +12,28 @@ import httpx
 from pydantic import Field
 
 from app.services import provider_runtime
-from app.services.ai_runtime import estimate_openai_cost_usd, extract_openai_usage
+from app.services.ai_runtime import (
+    estimate_openai_cost_usd,
+    extract_openai_usage,
+    launcher_module_is_locked_to_ollama,
+    local_ollama_model_for_module,
+    ollama_keep_alive,
+    resolved_acceptance_seed,
+)
 from app.models.contracts import ConfidenceLevel, RepairStrategyTheme, StrictModel
 
 DEFAULT_MODULE2_PROVIDER = "openai"
 DEFAULT_OPENAI_MODEL = "gpt-5.4-mini"
+MODULE2_OLLAMA_NUM_PREDICT = 1200
+MODULE2_OLLAMA_NUM_CTX = 8192
+MODULE2_OLLAMA_TOP_K = 30
+MODULE2_OLLAMA_TOP_P = 0.85
+MODULE2_OLLAMA_REPEAT_PENALTY = 1.05
+MODULE2_OLLAMA_ACCEPTANCE_SEED = 20260405
+MODULE2_OLLAMA_QWEN14_NUM_PREDICT = 720
+MODULE2_OLLAMA_QWEN14_NUM_CTX = 4096
+MODULE2_OLLAMA_QWEN14_TOP_K = 24
+MODULE2_OLLAMA_QWEN14_TOP_P = 0.8
 
 
 class RepairStrategistRequest(StrictModel):
@@ -129,12 +146,65 @@ def _float_env(name: str, default: float) -> float:
         return default
 
 
+def _int_env(name: str, default: int) -> int:
+    value = _env(name)
+    if value is None:
+        return default
+    try:
+        return int(value)
+    except ValueError:
+        return default
+
+
 def _openai_model_name() -> str:
     return _env("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
 
 
 def _ollama_model_name() -> str | None:
-    return _env("OLLAMA_MODEL") or provider_runtime.DEFAULT_OLLAMA_BACKUP_MODEL
+    return (
+        _env("MODULE2_OLLAMA_MODEL")
+        or _env("OLLAMA_MODEL")
+        or local_ollama_model_for_module("module2", provider_runtime.DEFAULT_OLLAMA_BACKUP_MODEL)
+    )
+
+
+def _ollama_base_url() -> str:
+    return provider_runtime.default_ollama_base_url("MODULE2_OLLAMA_BASE_URL", "OLLAMA_BASE_URL") or ""
+
+
+def _module2_allow_ollama_fallback() -> bool:
+    explicit = _env("MODULE2_ALLOW_OLLAMA_FALLBACK")
+    if explicit is not None:
+        return provider_runtime.env_flag("MODULE2_ALLOW_OLLAMA_FALLBACK", True)
+    return not launcher_module_is_locked_to_ollama("module2")
+
+
+def _module2_allow_openai_fallback() -> bool:
+    explicit = _env("MODULE2_ALLOW_OPENAI_FALLBACK")
+    if explicit is not None:
+        return provider_runtime.env_flag("MODULE2_ALLOW_OPENAI_FALLBACK", True)
+    return not launcher_module_is_locked_to_ollama("module2")
+
+
+def _module2_ollama_options() -> dict[str, object]:
+    effective_model = (_ollama_model_name() or "").strip().lower()
+    is_qwen14 = effective_model == "qwen2.5:14b"
+    default_num_predict = MODULE2_OLLAMA_QWEN14_NUM_PREDICT if is_qwen14 else MODULE2_OLLAMA_NUM_PREDICT
+    default_num_ctx = MODULE2_OLLAMA_QWEN14_NUM_CTX if is_qwen14 else MODULE2_OLLAMA_NUM_CTX
+    default_top_k = MODULE2_OLLAMA_QWEN14_TOP_K if is_qwen14 else MODULE2_OLLAMA_TOP_K
+    default_top_p = MODULE2_OLLAMA_QWEN14_TOP_P if is_qwen14 else MODULE2_OLLAMA_TOP_P
+    options: dict[str, object] = {
+        "temperature": _float_env("MODULE2_OLLAMA_TEMPERATURE", 0.0),
+        "num_predict": max(480, _int_env("MODULE2_OLLAMA_NUM_PREDICT", default_num_predict)),
+        "num_ctx": max(2048, _int_env("MODULE2_OLLAMA_NUM_CTX", default_num_ctx)),
+        "top_k": max(1, _int_env("MODULE2_OLLAMA_TOP_K", default_top_k)),
+        "top_p": min(1.0, max(0.1, _float_env("MODULE2_OLLAMA_TOP_P", default_top_p))),
+        "repeat_penalty": max(1.0, _float_env("MODULE2_OLLAMA_REPEAT_PENALTY", MODULE2_OLLAMA_REPEAT_PENALTY)),
+    }
+    seed = resolved_acceptance_seed("MODULE2_OLLAMA_SEED", default=MODULE2_OLLAMA_ACCEPTANCE_SEED)
+    if seed is not None:
+        options["seed"] = seed
+    return options
 
 
 def _extract_json_text(payload: object) -> str:
@@ -299,7 +369,111 @@ def _provider_connectivity_error(provider: str, endpoint: str, exc: httpx.HTTPEr
     )
 
 
-def _build_prompt(request: RepairStrategistRequest) -> tuple[str, str]:
+def _trim_prompt_text(value: str | None, limit: int) -> str | None:
+    if value is None:
+        return None
+    normalized = " ".join(str(value).split())
+    if len(normalized) <= limit:
+        return normalized
+    return normalized[: max(limit - 3, 0)].rstrip() + "..."
+
+
+def _serialize_candidate_group_for_prompt(
+    group: RepairStrategistCandidateGroup,
+    *,
+    compact: bool,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "title": group.title,
+        "action_ids": group.action_ids,
+    }
+    if compact:
+        payload["summary"] = _trim_prompt_text(group.summary, 120)
+    else:
+        payload["summary"] = group.summary
+    return payload
+
+
+def _serialize_candidate_action_for_prompt(
+    action: RepairStrategistCandidateAction,
+    *,
+    compact: bool,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "ordinal": action.ordinal,
+        "action_id": action.action_id,
+        "target_field": action.target_field,
+        "kind": action.kind,
+        "category": action.category,
+        "confidence": action.confidence,
+        "requires_review": action.requires_review,
+        "protected": action.protected,
+        "group_key": action.group_key,
+        "priority_rank": action.priority_rank,
+    }
+    if compact:
+        payload["preview_summary"] = _trim_prompt_text(action.preview_summary, 120)
+        payload["family_context"] = _trim_prompt_text(action.family_context, 80)
+    else:
+        payload["preview_summary"] = action.preview_summary
+        payload["downstream_impact"] = action.downstream_impact
+        payload["family_context"] = action.family_context
+    return payload
+
+
+def _build_prompt(request: RepairStrategistRequest, *, compact: bool = False) -> tuple[str, str]:
+    if compact:
+        system_prompt = (
+            "You are selecting a conservative repair slate for a local report workflow.\n"
+            "Return one valid JSON object only.\n"
+            "Use only action ids from allowed_action_ids.\n"
+            "If unsure, keep actions in review_required_action_ids.\n"
+            "Keep grouped themes, summaries, operator_summary, and notes short."
+        )
+        user_prompt = json.dumps(
+            {
+                "dataset_name": request.dataset_name,
+                "preferred_domain": request.preferred_domain,
+                "extract_family": request.extract_family,
+                "row_meaning": request.row_meaning,
+                "selected_sheet": request.selected_sheet,
+                "protected_fields": request.protected_fields[:8],
+                "blocked_items": request.blocked_items[:5],
+                "ambiguous_items": request.ambiguous_items[:4],
+                "analyze_summary": [_trim_prompt_text(item, 120) for item in request.analyze_summary[:5]],
+                "allowed_action_ids": request.allowed_action_ids,
+                "omitted_action_count": request.omitted_action_count,
+                "omitted_safe_action_count": request.omitted_safe_action_count,
+                "omitted_review_action_count": request.omitted_review_action_count,
+                "preblocked_action_count": request.preblocked_action_count,
+                "candidate_groups": [
+                    _serialize_candidate_group_for_prompt(group, compact=True) for group in request.candidate_groups
+                ],
+                "candidate_actions": [
+                    _serialize_candidate_action_for_prompt(action, compact=True) for action in request.candidate_actions
+                ],
+                "response_rules": [
+                    "Return exact action ids from allowed_action_ids only.",
+                    "Prefer ready when the slate is coherent.",
+                    "Default uncertain items to review_required_action_ids.",
+                    "Keep arrays and summaries compact.",
+                ],
+                "output_schema": {
+                    "strategy_status": "ready|needs_retry|blocked",
+                    "strategy_summary": ["string"],
+                    "grouped_themes": [{"title": "string", "summary": "string", "action_ids": ["string"]}],
+                    "recommended_action_ids": ["string"],
+                    "review_required_action_ids": ["string"],
+                    "blocked_action_ids": ["string"],
+                    "blocked_rationales": ["string"],
+                    "operator_summary": ["string"],
+                    "notes": ["string"],
+                },
+            },
+            separators=(",", ":"),
+        )
+        return system_prompt, user_prompt
+
     system_prompt = (
         "You are ranking a compact repair slate for a healthcare-first report builder.\n"
         "Return only JSON that matches the requested schema.\n"
@@ -329,8 +503,12 @@ def _build_prompt(request: RepairStrategistRequest) -> tuple[str, str]:
             "omitted_safe_action_count": request.omitted_safe_action_count,
             "omitted_review_action_count": request.omitted_review_action_count,
             "preblocked_action_count": request.preblocked_action_count,
-            "candidate_groups": [group.model_dump(mode="json") for group in request.candidate_groups],
-            "candidate_actions": [action.model_dump(mode="json") for action in request.candidate_actions],
+            "candidate_groups": [
+                _serialize_candidate_group_for_prompt(group, compact=False) for group in request.candidate_groups
+            ],
+            "candidate_actions": [
+                _serialize_candidate_action_for_prompt(action, compact=False) for action in request.candidate_actions
+            ],
             "response_rules": [
                 "Return exact action ids from allowed_action_ids only.",
                 "Prefer 'ready' when your selections are coherent and the slate is usable.",
@@ -355,6 +533,35 @@ def _build_prompt(request: RepairStrategistRequest) -> tuple[str, str]:
         separators=(",", ":"),
     )
     return system_prompt, user_prompt
+
+
+def _build_deterministic_recovery_strategy(
+    request: RepairStrategistRequest,
+    *,
+    provider_name: str,
+    model_name: str,
+    reason: str,
+) -> RepairStrategistResult:
+    fallback = FixtureRepairStrategist().generate_strategy(request)
+    truncated_reason = _trim_prompt_text(reason, 220) or "The local strategist returned invalid structured output."
+    strategy_summary = [
+        "Local structured output was invalid, so a conservative deterministic repair slate was used for this run.",
+        *list(fallback.strategy_summary),
+    ]
+    operator_summary = [
+        "Deterministic recovery kept the repair workflow moving after an invalid local strategist response.",
+        *list(fallback.operator_summary),
+    ]
+    notes = [truncated_reason, *list(fallback.notes)]
+    return fallback.model_copy(
+        update={
+            "strategy_provider": provider_name,
+            "strategy_model": model_name,
+            "strategy_summary": strategy_summary,
+            "operator_summary": operator_summary,
+            "notes": notes,
+        }
+    )
 
 
 class OpenAIRepairStrategist:
@@ -434,15 +641,15 @@ class OllamaRepairStrategist:
     provider_name = "ollama"
 
     def __init__(self, *, base_url: str | None = None, model_name: str | None = None) -> None:
-        self.base_url = (base_url or _env("OLLAMA_BASE_URL") or "").rstrip("/")
+        self.base_url = (base_url or _ollama_base_url()).rstrip("/")
         self.model_name = model_name or _ollama_model_name()
         self.timeout_seconds = _float_env("OLLAMA_TIMEOUT_SECONDS", 180.0)
         if not self.base_url or not self.model_name:
             raise RepairStrategistProviderError(
-                "Module 2 strategist requires OLLAMA_BASE_URL and OLLAMA_MODEL when MODULE2_LLM_PROVIDER=ollama.",
+                "Module 2 strategist requires MODULE2_OLLAMA_BASE_URL or OLLAMA_BASE_URL and MODULE2_OLLAMA_MODEL or OLLAMA_MODEL when MODULE2_LLM_PROVIDER=ollama.",
                 provider=self.provider_name,
                 model_name=self.model_name,
-                retry_hint="Set OLLAMA_BASE_URL and OLLAMA_MODEL to a reachable local model, then retry repair planning.",
+                retry_hint="Set the Module 2 Ollama base URL and model to a reachable local model, then retry repair planning.",
             )
         self._assert_model_installed()
 
@@ -478,10 +685,11 @@ class OllamaRepairStrategist:
             )
 
     def generate_strategy(self, request: RepairStrategistRequest) -> RepairStrategistResult:
-        system_prompt, user_prompt = _build_prompt(request)
+        system_prompt, user_prompt = _build_prompt(request, compact=True)
         payload = {
             "model": self.model_name,
             "stream": False,
+            "keep_alive": ollama_keep_alive(),
             "format": _apply_allowed_action_ids(
                 copy.deepcopy(RepairStrategistResult.model_json_schema()),
                 request.allowed_action_ids,
@@ -490,7 +698,7 @@ class OllamaRepairStrategist:
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
-            "options": {"temperature": 0},
+            "options": _module2_ollama_options(),
         }
         endpoint = f"{self.base_url}/api/chat"
         try:
@@ -502,9 +710,17 @@ class OllamaRepairStrategist:
             raise ValueError(f"Ollama strategist request failed with {response.status_code}: {response.text.strip()}")
 
         body = response.json()
-        raw_text = _extract_json_text(body)
-        result_json = _json_from_text(raw_text)
-        result = RepairStrategistResult.model_validate_json(result_json)
+        try:
+            raw_text = _extract_json_text(body)
+            result_json = _json_from_text(raw_text)
+            result = RepairStrategistResult.model_validate_json(result_json)
+        except Exception as exc:
+            return _build_deterministic_recovery_strategy(
+                request,
+                provider_name=self.provider_name,
+                model_name=self.model_name,
+                reason=f"Ollama structured output could not be parsed: {exc}",
+            )
         return result.model_copy(update={"strategy_provider": self.provider_name, "strategy_model": self.model_name})
 
 
@@ -597,8 +813,10 @@ def resolve_repair_strategist_provider() -> RepairStrategistProviderResolution:
             _openai_model_name(),
             provider_runtime.DEFAULT_OPENAI_FALLBACK_MODEL,
         ),
-        ollama_base_url=provider_runtime.default_ollama_base_url("OLLAMA_BASE_URL"),
+        ollama_base_url=_ollama_base_url(),
         ollama_model=_ollama_model_name(),
+        allow_ollama_fallback=_module2_allow_ollama_fallback(),
+        allow_openai_fallback=_module2_allow_openai_fallback(),
     )
     if resolution.status == "blocked" or not resolution.effective_provider or not resolution.effective_model:
         blocked_message = resolution.fallback_reason or "Module 2 strategist runtime could not be resolved."
@@ -614,7 +832,7 @@ def resolve_repair_strategist_provider() -> RepairStrategistProviderResolution:
         provider = OpenAIRepairStrategist(model_name=resolution.effective_model)
     else:
         provider = OllamaRepairStrategist(
-            base_url=provider_runtime.default_ollama_base_url("OLLAMA_BASE_URL"),
+            base_url=_ollama_base_url(),
             model_name=resolution.effective_model,
         )
     return RepairStrategistProviderResolution(

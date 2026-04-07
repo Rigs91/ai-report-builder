@@ -53,6 +53,7 @@ def health() -> dict[str, object]:
         "status": "ok",
         "app_name": settings.app_name,
         "supports": ["csv", "xlsx"],
+        "semantic_pack_sidecar": True,
         "guided_flow": [
             "upload",
             "profile",
@@ -91,6 +92,20 @@ async def upload_dataset(
 ) -> SessionSnapshot:
     try:
         return await store.store_upload(session_id, file)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="Session not found.") from exc
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.post("/sessions/{session_id}/semantic-pack/upload", response_model=SessionSnapshot)
+async def upload_semantic_pack(
+    session_id: str,
+    file: UploadFile = File(...),
+    store: SessionStore = Depends(get_store),
+) -> SessionSnapshot:
+    try:
+        return await store.store_semantic_pack_upload(session_id, file)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="Session not found.") from exc
     except (TypeError, ValueError) as exc:

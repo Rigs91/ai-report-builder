@@ -13,8 +13,8 @@ const manrope = Manrope({
 });
 
 export const metadata: Metadata = {
-  title: "AI First Report Builder",
-  description: "Guided local-first reporting workflow for profiling, repairs, semantic modeling, and outcome capture.",
+  title: "AI Report Builder",
+  description: "Guided AI-powered reporting workflow for profiling, repairs, semantic modeling, and deterministic report generation.",
 };
 
 export default function RootLayout({

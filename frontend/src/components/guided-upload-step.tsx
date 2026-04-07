@@ -6,13 +6,14 @@ import { AlertTriangle, Database, FileSpreadsheet, Layers3, ShieldCheck, Sparkle
 
 import { formatNumber, sentenceCase } from "@/lib/format";
 
-import type { UploadStepProps } from "./upload-step";
+import { SemanticWorkbookStatusCard, type UploadStepProps } from "./upload-step";
 import { Badge } from "./ui/badge";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { InfoHint } from "./ui/info-hint";
 
 const DATASET_INPUT_ID = "guided-module1-dataset-input";
+const SEMANTIC_PACK_INPUT_ID = "guided-module1-semantic-pack-input";
 
 const DOMAIN_CHOICES: Array<{
   id: string;
@@ -45,16 +46,20 @@ export function GuidedUploadStep({
   preferredDomain = "auto",
   selectedSheet,
   supportingSheets = [],
+  semanticPack,
+  semanticPackName,
   demoDatasets,
   isLoadingDemo,
+  isUploadingSemanticPack = false,
   onFileSelected,
+  onSemanticPackSelected,
   onLoadDemo,
   onUpdateAnalysisContext,
   onRetryProfile,
   onContinue,
 }: UploadStepProps) {
   const readinessStatus = readinessSummary?.readiness_status ?? profile?.readiness_decision?.status ?? "needs_review";
-  const canContinue = Boolean(profile && readinessStatus !== "blocked" && onContinue);
+  const canContinue = Boolean(profile && readinessStatus !== "blocked" && onContinue && !isUploadingSemanticPack);
   const selectedSheetName =
     readinessSummary?.selected_sheet ?? selectedSheet ?? profile?.ingestion_audit?.selected_sheet ?? ingestionPreview?.selected_sheet ?? null;
   const suggestedSheetName =
@@ -68,6 +73,8 @@ export function GuidedUploadStep({
   const topOpportunities = readinessSummary?.promising_signals?.slice(0, 3) ?? (profile?.dataset_summary?.top_opportunities ?? []).slice(0, 3);
   const readinessReasons = readinessSummary?.key_risks?.slice(0, 3) ?? (profile?.readiness_decision?.reasons ?? []).slice(0, 3);
   const demoOptions = useMemo(() => demoDatasets.slice(0, 4), [demoDatasets]);
+  const semanticWorkbookName = semanticPackName ?? semanticPack?.workbook_name ?? null;
+  const uploadControlsDisabled = isBusy || isLoadingDemo || isUploadingSemanticPack;
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -75,6 +82,15 @@ export function GuidedUploadStep({
       return;
     }
     await onFileSelected(file);
+    event.target.value = "";
+  }
+
+  async function handleSemanticPackChange(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    if (!file || !onSemanticPackSelected) {
+      return;
+    }
+    await onSemanticPackSelected(file);
     event.target.value = "";
   }
 
@@ -104,6 +120,17 @@ export function GuidedUploadStep({
           >
             {isBusy ? "Profiling dataset..." : profile ? "Replace dataset" : "Choose dataset"}
           </label>
+          <label
+            htmlFor={SEMANTIC_PACK_INPUT_ID}
+            className="inline-flex cursor-pointer items-center justify-center rounded-full border border-line-strong bg-white px-5 py-3 text-sm font-semibold text-foreground transition hover:border-accent hover:text-accent"
+            data-testid="guided-attach-semantic-workbook"
+          >
+            {isUploadingSemanticPack
+              ? "Attaching semantic workbook..."
+              : semanticWorkbookName
+                ? "Replace semantic workbook"
+                : "Attach semantic workbook"}
+          </label>
           {canContinue ? (
             <Button data-testid="guided-continue-to-repair" onClick={() => void onContinue?.()}>
               Continue to Module 2
@@ -116,9 +143,20 @@ export function GuidedUploadStep({
         id={DATASET_INPUT_ID}
         type="file"
         accept=".csv,.xlsx"
+        aria-label="Choose dataset"
         className="sr-only"
         onChange={handleFileChange}
-        disabled={isBusy || isLoadingDemo}
+        disabled={uploadControlsDisabled}
+      />
+
+      <input
+        id={SEMANTIC_PACK_INPUT_ID}
+        type="file"
+        accept=".xlsx,.xlsm,.xls"
+        aria-label="Attach semantic workbook"
+        className="sr-only"
+        onChange={handleSemanticPackChange}
+        disabled={uploadControlsDisabled || !onSemanticPackSelected}
       />
 
       {moduleIssue ? (
@@ -132,7 +170,7 @@ export function GuidedUploadStep({
                 <Button
                   variant="secondary"
                   data-testid="guided-retry-profile"
-                  disabled={isBusy || isLoadingDemo}
+                  disabled={uploadControlsDisabled}
                   onClick={() => void onRetryProfile()}
                 >
                   {moduleIssue.retry_label}
@@ -160,7 +198,7 @@ export function GuidedUploadStep({
                 <button
                   key={choice.id}
                   type="button"
-                  disabled={isBusy || isLoadingDemo}
+                  disabled={uploadControlsDisabled}
                   onClick={() => void onUpdateAnalysisContext?.({ preferredDomain: choice.id })}
                   className={`rounded-[22px] border p-4 text-left transition ${
                     active
@@ -193,7 +231,7 @@ export function GuidedUploadStep({
                   key={demo.dataset_id}
                   type="button"
                   className="rounded-[18px] border border-line bg-white px-4 py-3 text-left transition hover:border-accent/40 hover:bg-accent-soft/20"
-                  disabled={isBusy || isLoadingDemo}
+                  disabled={uploadControlsDisabled}
                   onClick={() => void onLoadDemo(demo.dataset_id)}
                   data-testid={`guided-load-demo-${demo.dataset_id}`}
                 >
@@ -208,6 +246,12 @@ export function GuidedUploadStep({
               ))}
             </div>
           </div>
+
+          <SemanticWorkbookStatusCard
+            semanticPack={semanticPack}
+            semanticPackName={semanticWorkbookName}
+            isUploadingSemanticPack={isUploadingSemanticPack}
+          />
         </section>
 
         <section className="space-y-4 rounded-[24px] border border-line bg-white/60 p-5" data-testid="guided-readiness-panel">

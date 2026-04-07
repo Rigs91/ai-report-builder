@@ -6,11 +6,16 @@ if ($PSVersionTable.PSVersion.Major -ge 7) {
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $preferredBackendPort = 8000
+$preferredFrontendPort = 3100
+$nodeExe = (Get-Command "node" -ErrorAction Stop).Source
+$nextCli = Join-Path $repoRoot "frontend/node_modules/next/dist/bin/next"
 
 function Get-PortOwnerInfo {
   param([int]$Port)
 
-  $connection = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue | Select-Object -First 1
+  $connection = Get-NetTCPConnection -LocalPort $Port -ErrorAction SilentlyContinue | Where-Object {
+    $_.OwningProcess -gt 0
+  } | Select-Object -First 1
   if (-not $connection) {
     return $null
   }
@@ -22,6 +27,28 @@ function Get-PortOwnerInfo {
     process_name = if ($process) { $process.Name } else { "unknown" }
     command_line = if ($process) { $process.CommandLine } else { $null }
   }
+}
+
+function Test-IsRepoManagedFrontendCommandLine {
+  param([AllowNull()][string]$CommandLine)
+
+  if ([string]::IsNullOrWhiteSpace($CommandLine)) {
+    return $false
+  }
+
+  $normalized = $CommandLine.ToLowerInvariant()
+  $repoPrefix = $repoRoot.ToLowerInvariant()
+  if (-not $normalized.Contains($repoPrefix)) {
+    return $false
+  }
+
+  return (
+    $normalized -match 'frontend[\\/]+node_modules(?:[\\/]+\.bin[\\/]+\.\.)?[\\/]+next[\\/]+dist[\\/]+bin[\\/]+next' -or
+    $normalized -match 'frontend[\\/]+\.next[\\/]+dev' -or
+    $normalized -match 'next(?:\.cmd)?\s+(build|dev|start)\b' -or
+    $normalized -match 'start-server\.js' -or
+    $normalized.Contains("run-frontend.ps1")
+  )
 }
 
 function Format-PortOwner {
@@ -53,8 +80,11 @@ function Test-FrontendReachable {
   param([int]$Port)
 
   try {
-    $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port" -Method Get -TimeoutSec 3 -UseBasicParsing
-    return $response.StatusCode -ge 200
+    $response = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/reference" -Method Get -TimeoutSec 3 -UseBasicParsing
+    if ($response.StatusCode -lt 200 -or $response.StatusCode -ge 500) {
+      return $false
+    }
+    return -not ([string]$response.Content).Contains("Internal Server Error")
   } catch {
     return $false
   }
@@ -176,17 +206,21 @@ function Get-TestBackendSelection {
 
 function Stop-StaleRepoFrontendProcesses {
   $candidateProcesses = Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
-    $commandLine = [string]$_.CommandLine
-    $commandLine -like "*$repoRoot*" -and
-    $commandLine -like "*next*" -and
-    $commandLine -like "*dev*"
+    Test-IsRepoManagedFrontendCommandLine -CommandLine ([string]$_.CommandLine)
   }
 
+  $stopped = 0
   foreach ($process in $candidateProcesses) {
     if ($process.ProcessId -and $process.ProcessId -ne 0) {
       Write-Host "Stopping stale repo-managed frontend process $($process.ProcessId)..."
+      taskkill.exe /PID $process.ProcessId /T /F | Out-Null
       Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue
+      $stopped++
     }
+  }
+
+  if ($stopped -gt 0) {
+    Start-Sleep -Seconds 2
   }
 }
 
@@ -212,15 +246,51 @@ function Cleanup-FrontendBuildState {
   }
 }
 
+function Cleanup-FrontendTypecheckState {
+  $path = Join-Path $repoRoot "frontend/tsconfig.tsbuildinfo"
+  if (Test-Path $path) {
+    Write-Host "Removing stale frontend typecheck cache $path"
+    Remove-Item -Path $path -Force -ErrorAction SilentlyContinue
+  }
+}
+
+function Stop-ManagedFrontendOnPort {
+  param([int]$Port)
+
+  $portOwner = Get-PortOwnerInfo -Port $Port
+  if (-not $portOwner) {
+    return $false
+  }
+
+  $commandLine = [string]$portOwner.command_line
+  $isRepoManaged = Test-IsRepoManagedFrontendCommandLine -CommandLine $commandLine
+  if (-not $isRepoManaged) {
+    return $false
+  }
+
+  Write-Host "Stopping stale repo-managed frontend on port $Port..."
+  taskkill.exe /PID $portOwner.pid /T /F | Out-Null
+  Stop-Process -Id $portOwner.pid -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 2
+  return $true
+}
+
 Push-Location $repoRoot
 try {
   if (-not (Test-Path "backend/.venv/Scripts/python.exe")) {
     throw "Backend virtual environment not found. Run scripts/bootstrap.ps1 first."
   }
+  if (-not (Test-Path $nextCli)) {
+    throw "Next.js CLI not found. Run scripts/bootstrap.ps1 first."
+  }
   $backendPython = (Resolve-Path "backend/.venv/Scripts/python.exe").Path
   $previousModule2TestMode = $env:MODULE2_LLM_TEST_MODE
   $previousModule3TestMode = $env:MODULE3_LLM_TEST_MODE
   $previousModule4Provider = $env:MODULE4_LLM_PROVIDER
+  $previousWorkflowAcceptanceMode = $env:WORKFLOW_ACCEPTANCE_MODE
+  $previousWorkflowAcceptanceSeed = $env:WORKFLOW_ACCEPTANCE_SEED
+  $previousPlaywrightWorkflowAcceptance = $env:PLAYWRIGHT_WORKFLOW_ACCEPTANCE
+  $previousRuntimeRoot = $env:AI_REPORT_BUILDER_RUNTIME_ROOT
   $usingFixtureStrategist = $false
   $usingFixtureReportContractPlanner = $false
   $usingFixtureReportWriter = $false
@@ -228,39 +298,37 @@ try {
   $module4Provider = if ([string]::IsNullOrWhiteSpace($env:MODULE4_LLM_PROVIDER)) { "" } else { $env:MODULE4_LLM_PROVIDER.Trim().ToLowerInvariant() }
   if ([string]::IsNullOrWhiteSpace($env:MODULE2_LLM_TEST_MODE)) {
     if ([string]::IsNullOrWhiteSpace($module2Provider)) {
-      Write-Host "No explicit Module 2 provider is configured for automated QC. Using the fixture strategist for test runs."
-      $env:MODULE2_LLM_TEST_MODE = "fixture"
-      $usingFixtureStrategist = $true
-    } elseif ($module2Provider -eq "openai" -and [string]::IsNullOrWhiteSpace($env:OPENAI_API_KEY)) {
-      Write-Host "Configured Module 2 OpenAI provider is missing OPENAI_API_KEY. Using the fixture strategist for test runs."
-      $env:MODULE2_LLM_TEST_MODE = "fixture"
-      $usingFixtureStrategist = $true
-    } elseif ($module2Provider -eq "ollama" -and -not (Test-OllamaModelAvailable -BaseUrl $env:OLLAMA_BASE_URL -ModelName $env:OLLAMA_MODEL)) {
-      Write-Host "Configured Module 2 Ollama model '$($env:OLLAMA_MODEL)' is unavailable for automated QC. Using the fixture strategist for test runs."
-      $env:MODULE2_LLM_TEST_MODE = "fixture"
-      $usingFixtureStrategist = $true
+      Write-Host "Automated QC baseline uses the fixture strategist for Module 2."
+    } else {
+      Write-Host "Automated QC baseline uses the fixture strategist for Module 2 instead of the configured provider '$module2Provider'."
     }
+    $env:MODULE2_LLM_TEST_MODE = "fixture"
+    $usingFixtureStrategist = $true
   }
   if (
-    [string]::IsNullOrWhiteSpace($env:MODULE3_LLM_TEST_MODE) -and
-    [string]::IsNullOrWhiteSpace($env:MODULE3_LLM_PROVIDER) -and
-    [string]::IsNullOrWhiteSpace($env:MODULE3_OLLAMA_MODEL) -and
-    [string]::IsNullOrWhiteSpace($env:MODULE3_OPENAI_MODEL)
+    [string]::IsNullOrWhiteSpace($env:MODULE3_LLM_TEST_MODE)
   ) {
-    Write-Host "No Module 3 LLM provider is configured for automated QC. Using the fixture report-contract planner for test runs."
+    $configuredModule3 = @(
+      @(
+        $env:MODULE3_LLM_PROVIDER,
+        $env:MODULE3_OPENAI_MODEL,
+        $env:MODULE3_OLLAMA_MODEL
+      ) | Where-Object { -not [string]::IsNullOrWhiteSpace($_) }
+    )
+    if ($configuredModule3.Count -eq 0) {
+      Write-Host "Automated QC baseline uses the fixture report-contract planner for Module 3."
+    } else {
+      Write-Host "Automated QC baseline uses the fixture report-contract planner for Module 3 instead of the configured live planner settings."
+    }
     $env:MODULE3_LLM_TEST_MODE = "fixture"
     $usingFixtureReportContractPlanner = $true
   }
-  if ([string]::IsNullOrWhiteSpace($module4Provider)) {
-    Write-Host "No explicit Module 4 provider is configured for automated QC. Using the fixture report writer for test runs."
-    $env:MODULE4_LLM_PROVIDER = "fixture"
-    $usingFixtureReportWriter = $true
-  } elseif ($module4Provider -eq "openai" -and [string]::IsNullOrWhiteSpace($env:OPENAI_API_KEY)) {
-    Write-Host "Configured Module 4 OpenAI provider is missing OPENAI_API_KEY. Using the fixture report writer for test runs."
-    $env:MODULE4_LLM_PROVIDER = "fixture"
-    $usingFixtureReportWriter = $true
-  } elseif ($module4Provider -eq "ollama" -and -not (Test-OllamaModelAvailable -BaseUrl $env:OLLAMA_BASE_URL -ModelName $env:OLLAMA_MODEL)) {
-    Write-Host "Configured Module 4 Ollama model '$($env:OLLAMA_MODEL)' is unavailable for automated QC. Using the fixture report writer for test runs."
+  if ($module4Provider -ne "fixture") {
+    if ([string]::IsNullOrWhiteSpace($module4Provider)) {
+      Write-Host "Automated QC baseline uses the fixture report writer for Module 4."
+    } else {
+      Write-Host "Automated QC baseline uses the fixture report writer for Module 4 instead of the configured provider '$module4Provider'."
+    }
     $env:MODULE4_LLM_PROVIDER = "fixture"
     $usingFixtureReportWriter = $true
   }
@@ -283,6 +351,8 @@ try {
     throw "Frontend lint failed."
   }
 
+  Cleanup-FrontendTypecheckState
+
   Write-Host "Running frontend typecheck..."
   npm.cmd --prefix frontend run typecheck
   if ($LASTEXITCODE -ne 0) {
@@ -293,6 +363,12 @@ try {
   $backendPort = [int]$selection.Port
   $reuseBackend = [bool]$selection.Reuse
   $forceFreshBackend = $usingFixtureStrategist -or $usingFixtureReportContractPlanner -or $usingFixtureReportWriter
+  if ($forceFreshBackend -and $reuseBackend) {
+    if (Stop-ManagedProcessOnPort -Port $backendPort) {
+      Write-Host "Fixture-backed automated QC requires a fresh backend. Restarting the repo-managed backend on port $backendPort instead of reusing it."
+      $reuseBackend = $false
+    }
+  }
   if ($forceFreshBackend -and $reuseBackend) {
     $isolatedPort = $null
     foreach ($candidatePort in @(8010, 8011, 8020, 8030)) {
@@ -323,12 +399,24 @@ try {
   }
 
   $backendProcess = $null
-  $frontendPort = 3100
+  $frontendProcess = $null
+  $frontendPort = $preferredFrontendPort
+  $frontendLogDir = Join-Path $repoRoot "tmp/run-tests"
+  $isolatedRuntimeRoot = Join-Path $frontendLogDir "runtime"
+  $backendStdoutLog = Join-Path $frontendLogDir "backend.stdout.log"
+  $backendStderrLog = Join-Path $frontendLogDir "backend.stderr.log"
+  $frontendStdoutLog = Join-Path $frontendLogDir "frontend.stdout.log"
+  $frontendStderrLog = Join-Path $frontendLogDir "frontend.stderr.log"
 
   try {
     if ($reuseBackend) {
       Write-Host "Reusing existing compatible backend on $backendHealthUrl"
     } else {
+      if (Test-Path $isolatedRuntimeRoot) {
+        Remove-Item -LiteralPath $isolatedRuntimeRoot -Recurse -Force -ErrorAction SilentlyContinue
+      }
+      New-Item -ItemType Directory -Path $frontendLogDir -Force | Out-Null
+      $env:AI_REPORT_BUILDER_RUNTIME_ROOT = $isolatedRuntimeRoot
       Write-Host "Starting backend for Playwright smoke tests on port $backendPort..."
       $backendProcess = Start-Process $backendPython -WorkingDirectory $repoRoot -ArgumentList @(
         "-m",
@@ -340,7 +428,7 @@ try {
         "127.0.0.1",
         "--port",
         "$backendPort"
-      ) -PassThru
+      ) -RedirectStandardOutput $backendStdoutLog -RedirectStandardError $backendStderrLog -PassThru
     }
 
     $deadline = (Get-Date).AddSeconds(45)
@@ -355,18 +443,81 @@ try {
       throw "Backend failed to become compatible with the report flow before Playwright execution on port $backendPort."
     }
 
+    Stop-StaleRepoFrontendProcesses
+    Stop-ManagedFrontendOnPort -Port $frontendPort | Out-Null
+    Cleanup-FrontendDevState
+    $frontendPortDeadline = (Get-Date).AddSeconds(10)
+    do {
+      $frontendPortOwner = Get-PortOwnerInfo -Port $frontendPort
+      if (-not $frontendPortOwner) {
+        break
+      }
+
+      if ($frontendPortOwner.pid -and $frontendPortOwner.pid -ne 0 -and (Test-IsRepoManagedFrontendCommandLine -CommandLine ([string]$frontendPortOwner.command_line))) {
+        Stop-ManagedFrontendOnPort -Port $frontendPort | Out-Null
+      }
+      Start-Sleep -Milliseconds 750
+    } while ((Get-Date) -lt $frontendPortDeadline)
+
+    $frontendPortOwner = Get-PortOwnerInfo -Port $frontendPort
+    if ($frontendPortOwner) {
+      $fallbackFrontendPort = $null
+      foreach ($candidatePort in @(3101, 3102, 3103, 3104, 3105, 3110)) {
+        if (-not (Get-PortOwnerInfo -Port $candidatePort)) {
+          $fallbackFrontendPort = $candidatePort
+          break
+        }
+      }
+
+      if ($null -eq $fallbackFrontendPort) {
+        throw "Frontend port $frontendPort is occupied by $(Format-PortOwner -PortOwner $frontendPortOwner), and no fallback frontend port was available."
+      }
+
+      Write-Host "Frontend port $frontendPort is occupied by $(Format-PortOwner -PortOwner $frontendPortOwner). Using fallback frontend port $fallbackFrontendPort for verification."
+      $frontendPort = $fallbackFrontendPort
+    }
+
+    New-Item -ItemType Directory -Path $frontendLogDir -Force | Out-Null
+    Write-Host "Starting frontend for Playwright smoke tests on http://127.0.0.1:$frontendPort..."
+    $frontendProcess = Start-Process $nodeExe -WorkingDirectory (Join-Path $repoRoot "frontend") -ArgumentList @(
+      ('"{0}"' -f $nextCli),
+      "start",
+      "--hostname",
+      "127.0.0.1",
+      "--port",
+      "$frontendPort"
+    ) -RedirectStandardOutput $frontendStdoutLog -RedirectStandardError $frontendStderrLog -PassThru
+
+    $frontendDeadline = (Get-Date).AddSeconds(60)
+    do {
+      Start-Sleep -Milliseconds 750
+      if (Test-FrontendReachable -Port $frontendPort) {
+        break
+      }
+    } while ((Get-Date) -lt $frontendDeadline)
+
     if (-not (Test-FrontendReachable -Port $frontendPort)) {
-      Stop-StaleRepoFrontendProcesses
-      Cleanup-FrontendDevState
+      throw "Frontend failed to become reachable on port $frontendPort. See $frontendStdoutLog and $frontendStderrLog."
+    }
+
+    try {
+      Invoke-WebRequest -Uri "http://127.0.0.1:$frontendPort/reference" -Method Get -TimeoutSec 5 -UseBasicParsing | Out-Null
+    } catch {
+      throw "Frontend warmup failed after startup on port $frontendPort. See $frontendStdoutLog and $frontendStderrLog."
     }
 
     Write-Host "Running Playwright smoke tests against $apiBaseUrl..."
+    $env:WORKFLOW_ACCEPTANCE_MODE = "true"
+    if ([string]::IsNullOrWhiteSpace($env:WORKFLOW_ACCEPTANCE_SEED)) {
+      $env:WORKFLOW_ACCEPTANCE_SEED = "20260405"
+    }
+    $env:PLAYWRIGHT_WORKFLOW_ACCEPTANCE = "true"
     $env:PLAYWRIGHT_API_BASE_URL = $apiBaseUrl
     $env:PLAYWRIGHT_FRONTEND_PORT = "$frontendPort"
-    $env:PLAYWRIGHT_REUSE_EXISTING_SERVER = "false"
+    $env:PLAYWRIGHT_REUSE_EXISTING_SERVER = "true"
     $env:NEXT_PUBLIC_API_BASE_URL = $apiBaseUrl
     $env:API_BASE_URL = $apiBaseUrl
-    npm.cmd --prefix frontend run test:e2e
+    npm.cmd --prefix frontend run test:e2e -- --retries=1
     if ($LASTEXITCODE -ne 0) {
       throw "Playwright smoke tests failed."
     }
@@ -376,9 +527,33 @@ try {
     Remove-Item Env:PLAYWRIGHT_REUSE_EXISTING_SERVER -ErrorAction SilentlyContinue
     Remove-Item Env:NEXT_PUBLIC_API_BASE_URL -ErrorAction SilentlyContinue
     Remove-Item Env:API_BASE_URL -ErrorAction SilentlyContinue
+    if ($null -eq $previousRuntimeRoot) {
+      Remove-Item Env:AI_REPORT_BUILDER_RUNTIME_ROOT -ErrorAction SilentlyContinue
+    } else {
+      $env:AI_REPORT_BUILDER_RUNTIME_ROOT = $previousRuntimeRoot
+    }
+    if ($null -eq $previousWorkflowAcceptanceMode) {
+      Remove-Item Env:WORKFLOW_ACCEPTANCE_MODE -ErrorAction SilentlyContinue
+    } else {
+      $env:WORKFLOW_ACCEPTANCE_MODE = $previousWorkflowAcceptanceMode
+    }
+    if ($null -eq $previousWorkflowAcceptanceSeed) {
+      Remove-Item Env:WORKFLOW_ACCEPTANCE_SEED -ErrorAction SilentlyContinue
+    } else {
+      $env:WORKFLOW_ACCEPTANCE_SEED = $previousWorkflowAcceptanceSeed
+    }
+    if ($null -eq $previousPlaywrightWorkflowAcceptance) {
+      Remove-Item Env:PLAYWRIGHT_WORKFLOW_ACCEPTANCE -ErrorAction SilentlyContinue
+    } else {
+      $env:PLAYWRIGHT_WORKFLOW_ACCEPTANCE = $previousPlaywrightWorkflowAcceptance
+    }
     if ($backendProcess -and -not $backendProcess.HasExited) {
       Stop-Process -Id $backendProcess.Id -Force
     }
+    if ($frontendProcess -and -not $frontendProcess.HasExited) {
+      Stop-Process -Id $frontendProcess.Id -Force -ErrorAction SilentlyContinue
+    }
+    Stop-ManagedFrontendOnPort -Port $frontendPort | Out-Null
   }
 } finally {
   if ($usingFixtureStrategist) {

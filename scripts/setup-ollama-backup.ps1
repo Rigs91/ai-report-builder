@@ -219,7 +219,7 @@ function Backup-TestOllamaModelInstalled {
 function Backup-ReadChoice {
   while ($true) {
     Write-Host ""
-    Write-Host "Local backup model phi4:14b is required before launch."
+    Write-Host "Local fallback model phi4:14b is required for the fast local fallback tier."
     Write-Host "  1. Install phi4:14b now"
     Write-Host "  2. Cancel"
     $choice = Read-Host "Choose 1-2"
@@ -280,7 +280,8 @@ function Invoke-OllamaBackupSetup {
     [string]$ResolvedRepoRoot = (Resolve-Path $RepoRoot).Path,
     [ValidateSet("HardFail", "SoftFail")]
     [string]$FailureMode = "HardFail",
-    [switch]$SkipInstallPrompt
+    [switch]$SkipInstallPrompt,
+    [string[]]$ModuleKeys = @("module2", "module3", "module4")
   )
 
   $baseUrl = [Environment]::GetEnvironmentVariable("OLLAMA_BASE_URL", "Process")
@@ -292,11 +293,24 @@ function Invoke-OllamaBackupSetup {
   }
   $modelName = "phi4:14b"
   $backendPython = Backup-ResolveBackendPython -ResolvedRepoRoot $ResolvedRepoRoot
+  $normalizedModuleKeys = @(
+    $ModuleKeys |
+      Where-Object { -not [string]::IsNullOrWhiteSpace([string]$_) } |
+      ForEach-Object { [string]$_.Trim().ToLowerInvariant() } |
+      Select-Object -Unique
+  )
+  if ($normalizedModuleKeys.Count -eq 0) {
+    $normalizedModuleKeys = @("module2", "module3", "module4")
+  }
+  $invalidModuleKeys = @($normalizedModuleKeys | Where-Object { $_ -notin @("module2", "module3", "module4") })
+  if ($invalidModuleKeys.Count -gt 0) {
+    throw ("Unsupported module keys for Ollama backup setup: {0}" -f ($invalidModuleKeys -join ", "))
+  }
 
   try {
     $ollamaCommand = Backup-GetOllamaCommand
     if (-not $ollamaCommand) {
-      throw "Ollama is not installed or not on PATH. Install Ollama before relying on the local backup path."
+      throw "Ollama is not installed or not on PATH. Install Ollama before relying on the fast local fallback tier."
     }
 
     $modelStatus = Backup-TestOllamaModelInstalled -BaseUrl $baseUrl -ModelName $modelName
@@ -307,7 +321,7 @@ function Invoke-OllamaBackupSetup {
       }
       $choice = Backup-ReadChoice
       if ($choice -ne 1) {
-        throw "phi4:14b is required for the mandatory local backup path."
+        throw "phi4:14b is required for the fast local fallback tier."
       }
       Backup-InstallOllamaModel -ModelName $modelName
       $modelStatus = Backup-TestOllamaModelInstalled -BaseUrl $baseUrl -ModelName $modelName
@@ -333,26 +347,35 @@ function Invoke-OllamaBackupSetup {
     }
 
     try {
-      Backup-SetScopedProcessEnvValue -Name "MODULE2_LLM_PROVIDER" -Value "ollama"
-      Backup-SetScopedProcessEnvValue -Name "MODULE3_LLM_PROVIDER" -Value "ollama"
-      Backup-SetScopedProcessEnvValue -Name "MODULE4_LLM_PROVIDER" -Value "ollama"
-      Backup-SetScopedProcessEnvValue -Name "OLLAMA_BASE_URL" -Value $baseUrl
-      Backup-SetScopedProcessEnvValue -Name "OLLAMA_MODEL" -Value $modelName
-      Backup-SetScopedProcessEnvValue -Name "MODULE3_OLLAMA_BASE_URL" -Value $baseUrl
-      Backup-SetScopedProcessEnvValue -Name "MODULE3_OLLAMA_MODEL" -Value $modelName
-      Backup-SetScopedProcessEnvValue -Name "MODULE4_OLLAMA_BASE_URL" -Value $baseUrl
-      Backup-SetScopedProcessEnvValue -Name "MODULE4_OLLAMA_MODEL" -Value $modelName
+      foreach ($moduleKey in $normalizedModuleKeys) {
+        switch ($moduleKey) {
+          "module2" {
+            Backup-SetScopedProcessEnvValue -Name "MODULE2_LLM_PROVIDER" -Value "ollama"
+            Backup-SetScopedProcessEnvValue -Name "OLLAMA_BASE_URL" -Value $baseUrl
+            Backup-SetScopedProcessEnvValue -Name "OLLAMA_MODEL" -Value $modelName
+          }
+          "module3" {
+            Backup-SetScopedProcessEnvValue -Name "MODULE3_LLM_PROVIDER" -Value "ollama"
+            Backup-SetScopedProcessEnvValue -Name "MODULE3_OLLAMA_BASE_URL" -Value $baseUrl
+            Backup-SetScopedProcessEnvValue -Name "MODULE3_OLLAMA_MODEL" -Value $modelName
+          }
+          "module4" {
+            Backup-SetScopedProcessEnvValue -Name "MODULE4_LLM_PROVIDER" -Value "ollama"
+            Backup-SetScopedProcessEnvValue -Name "MODULE4_OLLAMA_BASE_URL" -Value $baseUrl
+            Backup-SetScopedProcessEnvValue -Name "MODULE4_OLLAMA_MODEL" -Value $modelName
+          }
+        }
+      }
 
-      $module2 = Backup-InvokeBackendLlmProbe -ResolvedRepoRoot $ResolvedRepoRoot -BackendPython $backendPython -ModuleKey "module2" -Mode "smoke"
-      $module3 = Backup-InvokeBackendLlmProbe -ResolvedRepoRoot $ResolvedRepoRoot -BackendPython $backendPython -ModuleKey "module3" -Mode "smoke"
-      $module4 = Backup-InvokeBackendLlmProbe -ResolvedRepoRoot $ResolvedRepoRoot -BackendPython $backendPython -ModuleKey "module4" -Mode "smoke"
+      $moduleResults = foreach ($moduleKey in $normalizedModuleKeys) {
+        Backup-InvokeBackendLlmProbe -ResolvedRepoRoot $ResolvedRepoRoot -BackendPython $backendPython -ModuleKey $moduleKey -Mode "smoke"
+      }
     } finally {
       foreach ($entry in $previousValues.GetEnumerator()) {
         Backup-SetScopedProcessEnvValue -Name $entry.Key -Value ([string]$entry.Value)
       }
     }
 
-    $moduleResults = @($module2, $module3, $module4)
     $blocked = @($moduleResults | Where-Object { [string]$_.status -eq "blocked" })
     if ($blocked.Count -gt 0) {
       $messages = @($blocked | ForEach-Object {
@@ -369,11 +392,16 @@ function Invoke-OllamaBackupSetup {
     $summary = @(
       "Ollama CLI found on PATH.",
       "Ollama service responded at $baseUrl.",
-      "Model $modelName is installed.",
-      "Module 2 smoke: $($module2.effective_provider) / $($module2.effective_model).",
-      "Module 3 smoke: $($module3.effective_provider) / $($module3.effective_model).",
-      "Module 4 smoke: $($module4.effective_provider) / $($module4.effective_model)."
+      "Model $modelName is installed."
     )
+    foreach ($moduleResult in @($moduleResults)) {
+      $moduleLabel = switch ([string]$moduleResult.module) {
+        "module2" { "Module 2" }
+        "module3" { "Module 3" }
+        default { "Module 4" }
+      }
+      $summary += ("{0} smoke: {1} / {2}." -f $moduleLabel, $moduleResult.effective_provider, $moduleResult.effective_model)
+    }
 
     return [pscustomobject]@{
       status = "ready"

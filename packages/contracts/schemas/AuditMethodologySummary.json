@@ -365,6 +365,13 @@
       "title": "Module Fallback Reason Map",
       "type": "object"
     },
+    "module_fallback_confirmed_map": {
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "title": "Module Fallback Confirmed Map",
+      "type": "object"
+    },
     "module_retry_hint_map": {
       "additionalProperties": {
         "type": "string"
@@ -396,6 +403,20 @@
         "type": "string"
       },
       "title": "Cost Notes",
+      "type": "array"
+    },
+    "semantic_pack_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Semantic Pack Summary",
+      "type": "array"
+    },
+    "semantic_pack_validation_summary": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Semantic Pack Validation Summary",
       "type": "array"
     }
   },

@@ -27,6 +27,43 @@ OPERATIONAL_SECTION_LIMIT = 5
 ANALYST_SECTION_LIMIT = 6
 _DEMOGRAPHIC_GROUPS = {"age_demographic", "demographic_mix"}
 _EXECUTIVE_PENALTY_GROUPS = {"volume", "age_demographic", "demographic_mix"}
+_SECTION_FOCUS_STOPWORDS = {
+    "a",
+    "across",
+    "an",
+    "and",
+    "are",
+    "by",
+    "compare",
+    "comparison",
+    "does",
+    "do",
+    "driving",
+    "for",
+    "highest",
+    "how",
+    "in",
+    "into",
+    "is",
+    "largest",
+    "least",
+    "lowest",
+    "most",
+    "of",
+    "or",
+    "show",
+    "that",
+    "the",
+    "these",
+    "this",
+    "those",
+    "through",
+    "top",
+    "what",
+    "which",
+    "with",
+    "within",
+}
 _GROUP_KEYWORDS: dict[str, set[str]] = {
     "wait_access": {"wait", "waiting", "triage", "provider", "arrival", "access", "seen"},
     "throughput": {"throughput", "flow", "turnaround", "queue", "backlog"},
@@ -46,6 +83,85 @@ def _humanize(value: str | None) -> str:
     if not value:
         return "Unknown"
     return value.replace("_", " ").replace("-", " ").title()
+
+
+def _clean_section_title(value: str | None, *, fallback: str | None = None) -> str:
+    text = str(value or fallback or "").strip()
+    text = re.sub(r"\s+", " ", text).strip()
+    text = text.rstrip("?.!,;: ")
+    if not text:
+        return "Section"
+    return text[:1].upper() + text[1:]
+
+
+_LOW_VALUE_SELECTION_REASONS = {
+    "derived from the prompt using the cleaned working-layer field catalog",
+    "preferred visual from the prior storyboard selection",
+    "keeps the chart shape already chosen for this section",
+}
+
+
+def _normalize_free_text(value: str | None) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", str(value or "").strip().lower()).strip()
+
+
+def _clean_selection_reason(value: str | None) -> str:
+    sentences: list[str] = []
+    seen: set[str] = set()
+    for sentence in re.split(r"(?<=[.!?])\s+", str(value or "").strip()):
+        rendered = sentence.strip()
+        normalized = _normalize_free_text(rendered).rstrip(".")
+        if not normalized or normalized in seen or normalized in _LOW_VALUE_SELECTION_REASONS:
+            continue
+        seen.add(normalized)
+        sentences.append(rendered)
+    return " ".join(sentences).strip()
+
+
+def _combine_selection_reasons(primary: str | None, secondary: str | None) -> str:
+    combined = " ".join(part for part in (primary, secondary) if str(part or "").strip())
+    return _clean_selection_reason(combined)
+
+
+def _normalize_section_focus_text(value: str | None) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip().lower())
+
+
+def _section_focus_tokens(section: SectionSpec) -> set[str]:
+    focus_text = " ".join(
+        item
+        for item in [
+            section.title,
+            section.question_answered,
+            section.semantic_group,
+            *(metric.name for metric in section.metrics),
+            *(metric.metric_id for metric in section.metrics if metric.metric_id),
+        ]
+        if item
+    )
+    return {
+        token
+        for token in _prompt_tokens(focus_text)
+        if len(token) > 2 and token not in _SECTION_FOCUS_STOPWORDS
+    }
+
+
+def _sections_share_focus_angle(left: SectionSpec, right: SectionSpec) -> bool:
+    if _normalize_section_focus_text(left.question_answered) == _normalize_section_focus_text(right.question_answered):
+        return True
+    if _normalize_section_focus_text(left.title) == _normalize_section_focus_text(right.title):
+        return True
+
+    left_tokens = _section_focus_tokens(left)
+    right_tokens = _section_focus_tokens(right)
+    if not left_tokens or not right_tokens:
+        return False
+
+    overlap = left_tokens & right_tokens
+    union = left_tokens | right_tokens
+    if not union:
+        return False
+    return (len(overlap) / len(union)) >= 0.6
 
 
 def _is_row_count_measure(value: str | None) -> bool:
@@ -99,6 +215,17 @@ def _question_demands_patient_segments(question_tokens: set[str]) -> bool:
     return bool(question_tokens & {"patient", "patients", "segment", "segments", "cohort", "cohorts", "demographic", "demographics"})
 
 
+def _question_demands_ranked_breakdown(question_tokens: set[str]) -> bool:
+    return bool(question_tokens & {"largest", "highest", "lowest", "top", "bottom", "most", "least", "rank", "ranked"})
+
+
+def _grouping_dimension_matches_question(grouping_dimension: str | None, question_tokens: set[str]) -> bool:
+    if not grouping_dimension:
+        return False
+    dimension_tokens = _prompt_tokens(grouping_dimension)
+    return bool(dimension_tokens and dimension_tokens & question_tokens)
+
+
 def _is_operational_dimension(field_name: str | None) -> bool:
     lowered = (field_name or "").lower()
     return any(token in lowered for token in ("facility", "site", "department", "dept", "location", "unit"))
@@ -142,9 +269,14 @@ def _section_relevance(
     overlap = question_tokens & section_tokens
     reasons: list[str] = []
     score = 0.28
+    grouping_dimension_match = _grouping_dimension_matches_question(block.grouping_dimension, question_tokens)
+    ranked_breakdown_question = _question_demands_ranked_breakdown(question_tokens)
     if overlap:
         score += min(0.32, 0.08 * len(overlap))
         reasons.append("Section concepts overlap with the operator question.")
+    if grouping_dimension_match and section_type != "hero_kpi":
+        score += 0.12
+        reasons.append("The grouping dimension directly matches the business question.")
     if _question_demands_patient_segments(question_tokens):
         patient_segment_score = report_visual_registry.patient_segment_dimension_score(block.grouping_dimension, question)
         if patient_segment_score > 0:
@@ -166,6 +298,13 @@ def _section_relevance(
     elif section_type == "evidence":
         score -= 0.3
         reasons.append("Evidence sections belong in Trust rather than the executive surface.")
+    if ranked_breakdown_question:
+        if section_type in {"primary_analysis", "ranked_comparison", "hierarchical_breakdown"} and block.grouping_dimension:
+            score += 0.14
+            reasons.append("The question asks for a ranked breakdown, so grouped analysis is prioritized.")
+        elif section_type == "hero_kpi":
+            score -= 0.24
+            reasons.append("A hero KPI summary does not answer a ranked breakdown question by itself.")
 
     if report_mode == "executive":
         if semantic_group in _DEMOGRAPHIC_GROUPS and not (question_tokens & _GROUP_KEYWORDS.get(semantic_group or "", set())):
@@ -211,11 +350,14 @@ def _apply_mode_section_limits(sections: list[SectionSpec], report_mode: ReportM
     limit = _section_limit(report_mode)
     threshold = 0.45 if report_mode == "executive" else 0.2
     selected: list[SectionSpec] = []
-    seen_groups: set[str] = set()
+    selected_by_group: dict[str, list[SectionSpec]] = {}
 
     for section in ranked:
         semantic_group = section.semantic_group or (section.metrics[0].semantic_group if section.metrics else None) or section.section_id
-        if report_mode == "executive" and semantic_group in seen_groups:
+        existing_group_sections = selected_by_group.get(str(semantic_group), [])
+        if report_mode == "executive" and existing_group_sections and any(
+            _sections_share_focus_angle(existing, section) for existing in existing_group_sections
+        ):
             trust_sections.append(
                 section.model_copy(
                     update={
@@ -236,7 +378,7 @@ def _apply_mode_section_limits(sections: list[SectionSpec], report_mode: ReportM
             )
             continue
         selected.append(section)
-        seen_groups.add(str(semantic_group))
+        selected_by_group.setdefault(str(semantic_group), []).append(section)
 
     ordered = [
         *selected,
@@ -780,12 +922,12 @@ def _section_type_for_block(
         return "hero_kpi"
     if block.breakout_dimension and block.grouping_dimension:
         return "hierarchical_breakdown"
+    if block.top_n:
+        return "ranked_comparison"
     if block.time_field:
         return "trend"
     if visual_kind in {"standard_table", "matrix_table", "heatmap_table"}:
         return "evidence"
-    if block.top_n:
-        return "ranked_comparison"
     if semantic_field is not None and getattr(semantic_field, "distribution_only", False):
         return "distribution_breakdown"
     return "primary_analysis"
@@ -896,11 +1038,74 @@ def _visual_specs_for_block(block: StoryboardBlock, semantic_model: SemanticMode
             ),
         )
 
+    question_tokens = _prompt_tokens(block.question_answered)
+    ranking_focus = bool(
+        block.grouping_dimension and question_tokens & {"which", "largest", "biggest", "highest", "lowest", "top", "bottom", "longest", "shortest"}
+    )
+    composition_focus = bool(
+        question_tokens & {"mix", "share", "composition", "percent", "distribution", "disposition", "follow", "follows"}
+    )
+    should_replace_generic_bar_chart = preferred_kind == "bar_chart" and (ranking_focus or bool(block.breakout_dimension))
+
     selected_kind = preferred_kind
-    if not report_visual_registry.supports_chart(selected_kind):
-        chartable = next(
+    if not report_visual_registry.supports_chart(selected_kind) or should_replace_generic_bar_chart:
+        if block.breakout_dimension:
+            chart_preference = (
+                {
+                    "percent_stacked_bar": 0,
+                    "stacked_bar_chart": 1,
+                    "grouped_bar_chart": 2,
+                    "stacked_area_chart": 3,
+                    "line_chart": 3,
+                    "area_chart": 3,
+                    "horizontal_bar": 4,
+                    "lollipop_chart": 4,
+                    "bar_chart": 5,
+                }
+                if composition_focus
+                else {
+                    "grouped_bar_chart": 0,
+                    "stacked_bar_chart": 1,
+                    "percent_stacked_bar": 2,
+                    "stacked_area_chart": 3,
+                    "line_chart": 3,
+                    "area_chart": 3,
+                    "horizontal_bar": 4,
+                    "lollipop_chart": 4,
+                    "bar_chart": 5,
+                }
+            )
+        elif block.grouping_dimension:
+            chart_preference = {
+                "horizontal_bar": 0,
+                "grouped_bar_chart": 1,
+                "lollipop_chart": 2,
+                "bar_chart": 3,
+                "dot_plot": 4,
+                "dumbbell_chart": 5,
+                "waterfall_chart": 6,
+                "butterfly_chart": 7,
+                "line_chart": 8,
+                "area_chart": 9,
+            }
+        else:
+            chart_preference = {
+                "line_chart": 0,
+                "area_chart": 1,
+                "bar_chart": 2,
+                "horizontal_bar": 3,
+                "waterfall_chart": 4,
+            }
+        chartable = min(
             (candidate for candidate in deduped if getattr(candidate, "supports_chart", False)),
-            None,
+            key=lambda candidate: (
+                chart_preference.get(
+                    report_visual_registry.normalize_visual_kind(candidate.kind),
+                    10,
+                ),
+                0 if getattr(candidate, "supports_chart", False) else 1,
+            ),
+            default=None,
         )
         if chartable is not None:
             selected_kind = report_visual_registry.normalize_visual_kind(chartable.kind)
@@ -1088,7 +1293,7 @@ def build_report_plan(
                     "visual_candidates": selection.curated_candidates,
                     "curated_validated_visuals": selection.curated_candidates,
                     "advanced_validated_visuals": selection.advanced_candidates,
-                    "selection_reason": f"{block.selection_reason} {selection.reason}".strip(),
+                    "selection_reason": _combine_selection_reasons(block.selection_reason, selection.reason),
                     "visual_validation_notes": selection.validation_notes,
                 }
             )
@@ -1161,10 +1366,12 @@ def build_report_plan(
                 section_id=block.block_id,
                 section_type=section_type,
                 surface="trust" if section_type == "evidence" else "report",
-                title=block.title,
-                objective=block.selection_reason,
+                title=_clean_section_title(block.title, fallback=block.question_answered),
+                objective=_clean_selection_reason(block.selection_reason) or "This section keeps the report aligned to the stated question.",
                 question_answered=block.question_answered,
-                why_this_section_exists=block.selection_reason,
+                why_this_section_exists=(
+                    _clean_selection_reason(block.selection_reason) or "This section keeps the report aligned to the stated question."
+                ),
                 audience_fit=report_mode,
                 relevance_score=relevance_score,
                 question_match_score=relevance_score,
@@ -1174,7 +1381,9 @@ def build_report_plan(
                 visual_candidates=list(block.visual_candidates),
                 curated_validated_visuals=list(block.curated_validated_visuals or block.visual_candidates),
                 advanced_validated_visuals=list(block.advanced_validated_visuals),
-                visual_selection_reason=block.selection_reason,
+                visual_selection_reason=(
+                    _clean_selection_reason(block.selection_reason) or "This visual keeps the section aligned to the stated question."
+                ),
                 metrics=metrics,
                 visuals=visuals,
                 caveats=list(report_storyboard.caveats[:2]),

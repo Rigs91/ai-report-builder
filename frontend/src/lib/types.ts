@@ -129,6 +129,7 @@ export type WorkingLayerPreview = NonNullable<SharedSessionSnapshot["working_lay
 export type WorkingLayerPreviewRow = NonNullable<WorkingLayerPreview["rows"]>[number];
 export type ResidualRiskSummary = NonNullable<SharedSessionSnapshot["residual_risk_summary"]>;
 export type ReadinessDecision = NonNullable<SharedSessionSnapshot["modeling_readiness"]>;
+export type AiRuntimeMetadata = NonNullable<SharedSessionSnapshot["ai_runtime"]>;
 export type DataQualityRepairPlan = SharedDataQualityRepairPlan;
 export type RepairAction = NonNullable<DataQualityRepairPlan["actions"]>[number];
 export type RepairExecutionReceiptEntry = NonNullable<RepairExecutionReceipt["entries"]>[number];

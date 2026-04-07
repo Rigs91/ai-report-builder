@@ -67,6 +67,13 @@
           "title": "Module Fallback Reason Map",
           "type": "object"
         },
+        "module_fallback_confirmed_map": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Module Fallback Confirmed Map",
+          "type": "object"
+        },
         "module_retry_hint_map": {
           "additionalProperties": {
             "type": "string"
@@ -386,6 +393,13 @@
           "title": "Module Fallback Reason Map",
           "type": "object"
         },
+        "module_fallback_confirmed_map": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "title": "Module Fallback Confirmed Map",
+          "type": "object"
+        },
         "module_retry_hint_map": {
           "additionalProperties": {
             "type": "string"
@@ -417,6 +431,20 @@
             "type": "string"
           },
           "title": "Cost Notes",
+          "type": "array"
+        },
+        "semantic_pack_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Semantic Pack Summary",
+          "type": "array"
+        },
+        "semantic_pack_validation_summary": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Semantic Pack Validation Summary",
           "type": "array"
         }
       },
@@ -615,6 +643,7 @@
                 "datetime_diff_minutes",
                 "datetime_diff_hours",
                 "numeric_difference",
+                "numeric_greater_than_share",
                 "non_null_rate",
                 "categorical_share"
               ],
@@ -2155,6 +2184,7 @@
             "datetime_diff_minutes",
             "datetime_diff_hours",
             "numeric_difference",
+            "numeric_greater_than_share",
             "non_null_rate",
             "categorical_share"
           ],
@@ -2707,6 +2737,135 @@
       "title": "FieldSemantic",
       "type": "object"
     },
+    "GovernedKpiDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "kpi_id": {
+          "title": "Kpi Id",
+          "type": "string"
+        },
+        "kpi_name": {
+          "title": "Kpi Name",
+          "type": "string"
+        },
+        "subject_area": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject Area"
+        },
+        "semantic_object_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Object Name"
+        },
+        "business_definition": {
+          "title": "Business Definition",
+          "type": "string"
+        },
+        "calculation_logic": {
+          "title": "Calculation Logic",
+          "type": "string"
+        },
+        "numerator_definition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Numerator Definition"
+        },
+        "denominator_definition": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Denominator Definition"
+        },
+        "default_time_grain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default Time Grain"
+        },
+        "recommended_dimensions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Recommended Dimensions",
+          "type": "array"
+        },
+        "common_filters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Common Filters",
+          "type": "array"
+        },
+        "data_quality_dependencies": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Data Quality Dependencies",
+          "type": "array"
+        },
+        "caution_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Caution Notes",
+          "type": "array"
+        },
+        "example_nlq": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Example Nlq"
+        }
+      },
+      "required": [
+        "kpi_id",
+        "kpi_name",
+        "business_definition",
+        "calculation_logic"
+      ],
+      "title": "GovernedKpiDefinition",
+      "type": "object"
+    },
     "GrainHypothesis": {
       "additionalProperties": false,
       "properties": {
@@ -2845,6 +3004,22 @@
           "default": 0,
           "title": "Column Count",
           "type": "integer"
+        },
+        "semantic_pack_candidate": {
+          "default": false,
+          "title": "Semantic Pack Candidate",
+          "type": "boolean"
+        },
+        "semantic_pack_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemanticPackSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         }
       },
       "required": [
@@ -2936,6 +3111,22 @@
           },
           "title": "Notes",
           "type": "array"
+        },
+        "semantic_pack_candidate": {
+          "default": false,
+          "title": "Semantic Pack Candidate",
+          "type": "boolean"
+        },
+        "semantic_pack_summary": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SemanticPackSummary"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
         },
         "generated_at": {
           "title": "Generated At",
@@ -3175,6 +3366,7 @@
                 "datetime_diff_minutes",
                 "datetime_diff_hours",
                 "numeric_difference",
+                "numeric_greater_than_share",
                 "non_null_rate",
                 "categorical_share"
               ],
@@ -5980,6 +6172,18 @@
           "default": null,
           "title": "Model"
         },
+        "provider_note": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Provider Note"
+        },
         "input_tokens": {
           "anyOf": [
             {
@@ -7944,6 +8148,42 @@
           "default": null,
           "title": "Target Hint"
         },
+        "target_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Value"
+        },
+        "lower_bound_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lower Bound Value"
+        },
+        "upper_bound_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Upper Bound Value"
+        },
         "rationale": {
           "title": "Rationale",
           "type": "string"
@@ -8079,6 +8319,66 @@
           "default": false,
           "title": "Distribution Only",
           "type": "boolean"
+        },
+        "governed_field_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Governed Field Id"
+        },
+        "governed_object_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Governed Object Name"
+        },
+        "phi_classification": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phi Classification"
+        },
+        "coverage_tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Tier"
+        },
+        "curation_priority": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Curation Priority"
         }
       },
       "required": [
@@ -8173,6 +8473,35 @@
           "title": "Supportability Notes",
           "type": "array"
         },
+        "semantic_pack_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Pack Name"
+        },
+        "semantic_pack_applied": {
+          "default": false,
+          "title": "Semantic Pack Applied",
+          "type": "boolean"
+        },
+        "semantic_pack_match_count": {
+          "default": 0,
+          "title": "Semantic Pack Match Count",
+          "type": "integer"
+        },
+        "semantic_pack_objects": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Semantic Pack Objects",
+          "type": "array"
+        },
         "assumptions": {
           "items": {
             "type": "string"
@@ -8199,6 +8528,835 @@
         "grain"
       ],
       "title": "SemanticModel",
+      "type": "object"
+    },
+    "SemanticPack": {
+      "additionalProperties": false,
+      "properties": {
+        "title": {
+          "default": "SemanticPack",
+          "title": "Title",
+          "type": "string"
+        },
+        "workbook_name": {
+          "title": "Workbook Name",
+          "type": "string"
+        },
+        "workbook_version": {
+          "title": "Workbook Version",
+          "type": "string"
+        },
+        "source_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Path"
+        },
+        "cached_json_path": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cached Json Path"
+        },
+        "workbook_notes": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Workbook Notes",
+          "type": "object"
+        },
+        "subject_areas": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Subject Areas",
+          "type": "array"
+        },
+        "field_definitions": {
+          "items": {
+            "$ref": "#/$defs/SemanticPackFieldDefinition"
+          },
+          "title": "Field Definitions",
+          "type": "array"
+        },
+        "semantic_objects": {
+          "items": {
+            "$ref": "#/$defs/SemanticPackSemanticObject"
+          },
+          "title": "Semantic Objects",
+          "type": "array"
+        },
+        "semantic_fields": {
+          "items": {
+            "$ref": "#/$defs/SemanticPackSemanticField"
+          },
+          "title": "Semantic Fields",
+          "type": "array"
+        },
+        "governed_kpis": {
+          "items": {
+            "$ref": "#/$defs/GovernedKpiDefinition"
+          },
+          "title": "Governed Kpis",
+          "type": "array"
+        },
+        "nlq_examples": {
+          "items": {
+            "$ref": "#/$defs/SemanticPackNlqExample"
+          },
+          "title": "Nlq Examples",
+          "type": "array"
+        },
+        "validation_issues": {
+          "items": {
+            "$ref": "#/$defs/SemanticPackValidationIssue"
+          },
+          "title": "Validation Issues",
+          "type": "array"
+        },
+        "generated_at": {
+          "title": "Generated At",
+          "type": "string"
+        }
+      },
+      "required": [
+        "workbook_name",
+        "workbook_version"
+      ],
+      "title": "SemanticPack",
+      "type": "object"
+    },
+    "SemanticPackFieldDefinition": {
+      "additionalProperties": false,
+      "properties": {
+        "field_id": {
+          "title": "Field Id",
+          "type": "string"
+        },
+        "subject_area": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject Area"
+        },
+        "subdomain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subdomain"
+        },
+        "canonical_entity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Canonical Entity"
+        },
+        "canonical_field_name": {
+          "title": "Canonical Field Name",
+          "type": "string"
+        },
+        "business_label": {
+          "title": "Business Label",
+          "type": "string"
+        },
+        "business_definition": {
+          "title": "Business Definition",
+          "type": "string"
+        },
+        "data_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Data Type"
+        },
+        "semantic_role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Role"
+        },
+        "grain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Grain"
+        },
+        "standard_mapping_family": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Standard Mapping Family"
+        },
+        "common_source_modules": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Common Source Modules"
+        },
+        "join_keys": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Join Keys",
+          "type": "array"
+        },
+        "default_aggregation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default Aggregation"
+        },
+        "reporting_group": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reporting Group"
+        },
+        "phi_classification": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Phi Classification"
+        },
+        "coverage_tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coverage Tier"
+        },
+        "curation_priority": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Curation Priority"
+        },
+        "ai_synonyms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ai Synonyms",
+          "type": "array"
+        },
+        "reporting_notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Reporting Notes"
+        }
+      },
+      "required": [
+        "field_id",
+        "canonical_field_name",
+        "business_label",
+        "business_definition"
+      ],
+      "title": "SemanticPackFieldDefinition",
+      "type": "object"
+    },
+    "SemanticPackNlqExample": {
+      "additionalProperties": false,
+      "properties": {
+        "prompt_id": {
+          "title": "Prompt Id",
+          "type": "string"
+        },
+        "persona": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Persona"
+        },
+        "subject_area": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Subject Area"
+        },
+        "natural_language_question": {
+          "title": "Natural Language Question",
+          "type": "string"
+        },
+        "likely_semantic_objects": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Likely Semantic Objects",
+          "type": "array"
+        },
+        "likely_kpis_or_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Likely Kpis Or Fields",
+          "type": "array"
+        },
+        "suggested_filters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Suggested Filters",
+          "type": "array"
+        },
+        "output_shape": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Output Shape"
+        },
+        "ambiguity_notes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Ambiguity Notes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "prompt_id",
+        "natural_language_question"
+      ],
+      "title": "SemanticPackNlqExample",
+      "type": "object"
+    },
+    "SemanticPackSemanticField": {
+      "additionalProperties": false,
+      "properties": {
+        "semantic_field_id": {
+          "title": "Semantic Field Id",
+          "type": "string"
+        },
+        "semantic_object_name": {
+          "title": "Semantic Object Name",
+          "type": "string"
+        },
+        "semantic_field_name": {
+          "title": "Semantic Field Name",
+          "type": "string"
+        },
+        "field_role": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Field Role"
+        },
+        "display_folder": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Display Folder"
+        },
+        "business_label": {
+          "title": "Business Label",
+          "type": "string"
+        },
+        "source_entity": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Entity"
+        },
+        "source_field": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Field"
+        },
+        "semantic_data_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Data Type"
+        },
+        "default_aggregation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Default Aggregation"
+        },
+        "formula_or_mapping_logic": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Formula Or Mapping Logic"
+        },
+        "hidden_by_default": {
+          "default": false,
+          "title": "Hidden By Default",
+          "type": "boolean"
+        },
+        "pii_mask_rule": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pii Mask Rule"
+        },
+        "common_synonyms": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Common Synonyms",
+          "type": "array"
+        },
+        "example_question": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Example Question"
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Notes"
+        }
+      },
+      "required": [
+        "semantic_field_id",
+        "semantic_object_name",
+        "semantic_field_name",
+        "business_label"
+      ],
+      "title": "SemanticPackSemanticField",
+      "type": "object"
+    },
+    "SemanticPackSemanticObject": {
+      "additionalProperties": false,
+      "properties": {
+        "object_id": {
+          "title": "Object Id",
+          "type": "string"
+        },
+        "semantic_domain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Domain"
+        },
+        "semantic_object_name": {
+          "title": "Semantic Object Name",
+          "type": "string"
+        },
+        "object_type": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Object Type"
+        },
+        "business_grain": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Business Grain"
+        },
+        "description": {
+          "title": "Description",
+          "type": "string"
+        },
+        "source_entities": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Entities",
+          "type": "array"
+        },
+        "source_subject_areas": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Subject Areas",
+          "type": "array"
+        },
+        "conformed_dimensions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Conformed Dimensions",
+          "type": "array"
+        },
+        "core_date_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Core Date Fields",
+          "type": "array"
+        },
+        "recommended_measures": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Recommended Measures",
+          "type": "array"
+        },
+        "recommended_dimensions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Recommended Dimensions",
+          "type": "array"
+        },
+        "default_filters": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Default Filters",
+          "type": "array"
+        },
+        "row_level_security_key": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Row Level Security Key"
+        },
+        "pii_profile": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pii Profile"
+        },
+        "sample_questions": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Sample Questions",
+          "type": "array"
+        },
+        "modeling_notes": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Modeling Notes"
+        }
+      },
+      "required": [
+        "object_id",
+        "semantic_object_name",
+        "description"
+      ],
+      "title": "SemanticPackSemanticObject",
+      "type": "object"
+    },
+    "SemanticPackSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "workbook_name": {
+          "title": "Workbook Name",
+          "type": "string"
+        },
+        "workbook_version": {
+          "title": "Workbook Version",
+          "type": "string"
+        },
+        "subject_area_count": {
+          "default": 0,
+          "title": "Subject Area Count",
+          "type": "integer"
+        },
+        "field_definition_count": {
+          "default": 0,
+          "title": "Field Definition Count",
+          "type": "integer"
+        },
+        "semantic_object_count": {
+          "default": 0,
+          "title": "Semantic Object Count",
+          "type": "integer"
+        },
+        "semantic_field_count": {
+          "default": 0,
+          "title": "Semantic Field Count",
+          "type": "integer"
+        },
+        "governed_kpi_count": {
+          "default": 0,
+          "title": "Governed Kpi Count",
+          "type": "integer"
+        },
+        "nlq_example_count": {
+          "default": 0,
+          "title": "Nlq Example Count",
+          "type": "integer"
+        },
+        "validation_issue_count": {
+          "default": 0,
+          "title": "Validation Issue Count",
+          "type": "integer"
+        },
+        "severity_counts": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Severity Counts",
+          "type": "object"
+        }
+      },
+      "required": [
+        "workbook_name",
+        "workbook_version"
+      ],
+      "title": "SemanticPackSummary",
+      "type": "object"
+    },
+    "SemanticPackValidationIssue": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "title": "Code",
+          "type": "string"
+        },
+        "severity": {
+          "default": "warning",
+          "enum": [
+            "info",
+            "warning",
+            "error"
+          ],
+          "title": "Severity",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "sheet": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sheet"
+        },
+        "record_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Record Id"
+        }
+      },
+      "required": [
+        "code",
+        "message"
+      ],
+      "title": "SemanticPackValidationIssue",
       "type": "object"
     },
     "SemanticRoleHypothesis": {
@@ -8325,6 +9483,23 @@
         "cleaned_dataset_available": {
           "default": false,
           "title": "Cleaned Dataset Available",
+          "type": "boolean"
+        },
+        "semantic_pack_name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Semantic Pack Name"
+        },
+        "semantic_pack_available": {
+          "default": false,
+          "title": "Semantic Pack Available",
           "type": "boolean"
         }
       },
@@ -10168,6 +11343,17 @@
       "anyOf": [
         {
           "$ref": "#/$defs/IngestionPreview"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "semantic_pack": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SemanticPack"
         },
         {
           "type": "null"

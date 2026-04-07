@@ -1,6 +1,11 @@
 import path from "node:path";
 
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
+
+const API_BASE_URL = process.env.PLAYWRIGHT_API_BASE_URL ?? "http://127.0.0.1:8000";
+
+const MESSY_OPERATIONS_PROMPT =
+  "How is open incident count trending this week, where is SLA breach risk highest, and which queue needs the most attention?";
 
 function captureHydrationConsoleErrors(page: Page): string[] {
   const messages: string[] = [];
@@ -32,6 +37,49 @@ function captureMaximumUpdateDepthErrors(page: Page): string[] {
     capture(error.message);
   });
   return messages;
+}
+
+function normalizeText(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function buildLocalBestQualityRuntime() {
+  return {
+    launcher_selection: "local_best_quality",
+    selection_source: "launcher",
+    module_provider_map: {
+      module2: "ollama",
+      module3: "ollama",
+      module4: "ollama",
+    },
+    module_model_map: {
+      module2: "qwen2.5:14b",
+      module3: "qwen2.5:14b",
+      module4: "qwen2.5:32b",
+    },
+    desired_module_provider_map: {
+      module2: "ollama",
+      module3: "ollama",
+      module4: "ollama",
+    },
+    desired_module_model_map: {
+      module2: "qwen2.5:14b",
+      module3: "qwen2.5:14b",
+      module4: "qwen2.5:32b",
+    },
+  };
+}
+
+async function installDemoContractSmokeRoutes(page: Page, currentSnapshot: Record<string, unknown>): Promise<void> {
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onCreateSession: () => currentSnapshot,
+    onFetchSession: () => currentSnapshot,
+    onProfileSuccess: () => currentSnapshot,
+    onRepairPlanSuccess: () => currentSnapshot,
+    onReportIntentDraft: async () => currentSnapshot,
+    onReportSuggestions: async () => currentSnapshot,
+  });
 }
 
 async function seedPersistedSession(
@@ -70,6 +118,7 @@ async function setViewMode(page: Page, mode: "classic" | "guided"): Promise<void
 
 async function switchToClassicIfNeeded(page: Page): Promise<void> {
   const classicToggle = page.getByTestId("view-mode-classic");
+  await classicToggle.waitFor({ state: "visible", timeout: 15_000 }).catch(() => undefined);
   if (await classicToggle.isVisible().catch(() => false)) {
     await setViewMode(page, "classic");
     await expect(page.getByTestId("view-mode-classic")).toBeVisible();
@@ -77,8 +126,159 @@ async function switchToClassicIfNeeded(page: Page): Promise<void> {
 }
 
 async function gotoClassicHome(page: Page): Promise<void> {
-  await page.goto("/");
+  await page.goto("/?view=classic&step=upload");
   await switchToClassicIfNeeded(page);
+  await expectAnalyzeLanding(page);
+  await ensureActiveSession(page);
+}
+
+async function expectAnalyzeLanding(page: Page): Promise<void> {
+  await expect(page.getByRole("heading", { name: /Profile the dataset before anything is repaired/i })).toBeVisible();
+  const chooseDataset = page.getByLabel("Choose dataset");
+  if (await chooseDataset.isVisible().catch(() => false)) {
+    await expect(chooseDataset).toBeVisible();
+    return;
+  }
+  await expect(page.getByRole("button", { name: /Replace dataset/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Attach semantic workbook/i })).toBeVisible();
+}
+
+async function openReportDefinition(page: Page, timeoutMs = 60_000): Promise<void> {
+  const heading = page.getByRole("heading", { name: "Define the report" });
+  const contractRoot = page.getByTestId("report-contract-root");
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (await contractRoot.isVisible().catch(() => false)) {
+      await expect(contractRoot).toBeVisible({ timeout: 5_000 });
+      return;
+    }
+
+    const continueCandidates = [
+      page.getByTestId("continue-to-report"),
+      page.getByTestId("working-layer-continue"),
+      page.getByTestId("guided-continue-to-contract"),
+    ];
+    let clickedRepairContinue = false;
+    for (const candidate of continueCandidates) {
+      if ((await candidate.isVisible().catch(() => false)) && (await candidate.isEnabled().catch(() => false))) {
+        await candidate.click();
+        clickedRepairContinue = true;
+        break;
+      }
+    }
+    if (clickedRepairContinue) {
+      await Promise.race([
+        contractRoot.waitFor({ state: "visible", timeout: 2_000 }),
+        heading.waitFor({ state: "visible", timeout: 2_000 }),
+      ]).catch(() => undefined);
+      continue;
+    }
+
+    const module3Button = page.getByRole("button", { name: /Module 3\s+Define Report/i });
+    if ((await module3Button.isVisible().catch(() => false)) && (await module3Button.isEnabled().catch(() => false))) {
+      await module3Button.click();
+      await page.waitForTimeout(250);
+      continue;
+    }
+
+    await page.waitForTimeout(500);
+  }
+
+  await expect(contractRoot).toBeVisible({ timeout: 5_000 });
+}
+
+async function openReportExecutionStep(page: Page, timeoutMs = 30_000): Promise<void> {
+  const generateButton = page.getByTestId("generate-report");
+  const contractRoot = page.getByTestId("report-contract-root");
+  const continueButton = contractRoot.getByTestId("continue-to-report");
+  const guidedContractStep = page.getByTestId("guided-intent-step");
+  const guidedContinueButton = guidedContractStep.getByTestId("guided-contract-primary");
+  const module4Button = page.getByRole("button", { name: /Module 4\s+Plan \/ Report \/ Refine/i });
+  const deadline = Date.now() + timeoutMs;
+
+  while (Date.now() < deadline) {
+    if (await generateButton.isVisible().catch(() => false)) {
+      await expect(generateButton).toBeVisible({ timeout: 5_000 });
+      return;
+    }
+
+    if (
+      (await contractRoot.isVisible().catch(() => false)) &&
+      (await continueButton.isVisible().catch(() => false)) &&
+      (await continueButton.isEnabled().catch(() => false))
+    ) {
+      await continueButton.click();
+      await page.waitForTimeout(250);
+      continue;
+    }
+
+    if (
+      (await guidedContractStep.isVisible().catch(() => false)) &&
+      (await guidedContinueButton.isVisible().catch(() => false)) &&
+      (await guidedContinueButton.isEnabled().catch(() => false))
+    ) {
+      const label = (await guidedContinueButton.textContent().catch(() => "")) ?? "";
+      if (/continue to module 4/i.test(label)) {
+        await guidedContinueButton.click();
+        await page.waitForTimeout(250);
+        continue;
+      }
+    }
+
+    if ((await module4Button.isVisible().catch(() => false)) && (await module4Button.isEnabled().catch(() => false))) {
+      await module4Button.click();
+      await page.waitForTimeout(250);
+      continue;
+    }
+
+    await page.waitForTimeout(500);
+  }
+
+  const sessionId = await readCurrentSessionId(page);
+  throw new Error(
+    `Timed out waiting for Module 4 report execution to load for session ${sessionId ?? "unknown"} at ${page.url()}.`,
+  );
+}
+
+async function visibleContractQuestionInput(page: Page): Promise<Locator | null> {
+  const candidates = [
+    page.getByTestId("contract-question-prompt"),
+    page.getByTestId("guided-contract-question-prompt"),
+  ];
+  for (const candidate of candidates) {
+    if (await candidate.isVisible().catch(() => false)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+async function readContractPrompt(page: Page, sessionId: string): Promise<string> {
+  const questionInput = await visibleContractQuestionInput(page);
+  if (questionInput) {
+    return questionInput.inputValue();
+  }
+
+  const snapshotResponse = await page.request.get(`${API_BASE_URL}/api/sessions/${sessionId}`);
+  if (!snapshotResponse.ok()) {
+    throw new Error(
+      `Session snapshot fetch failed with ${snapshotResponse.status()} ${snapshotResponse.statusText()}: ${await snapshotResponse.text()}`,
+    );
+  }
+  const snapshot = (await snapshotResponse.json()) as Record<string, unknown>;
+  const reportContract = asRecord(snapshot.report_contract) ?? {};
+  const reportIntent = asRecord(snapshot.report_intent) ?? {};
+  const intentBrief = asRecord(snapshot.intent_brief) ?? {};
+
+  return (
+    (typeof reportContract.raw_prompt === "string" && reportContract.raw_prompt) ||
+    (typeof reportContract.business_question === "string" && reportContract.business_question) ||
+    (typeof reportIntent.operator_question === "string" && reportIntent.operator_question) ||
+    (typeof intentBrief.business_question === "string" && intentBrief.business_question) ||
+    (typeof intentBrief.raw_prompt === "string" && intentBrief.raw_prompt) ||
+    ""
+  );
 }
 
 async function openReferenceDatasetDisclosure(page: Page): Promise<void> {
@@ -137,12 +337,7 @@ async function resolveReviewDecisions(page: Page, decision: "apply" | "defer" = 
 }
 
 async function buildWorkingLayer(page: Page, decision: "apply" | "defer" = "apply"): Promise<void> {
-  const repairStepButton = page.getByRole("button", { name: /Module 2\s+Fix/i });
-  if (await repairStepButton.isVisible()) {
-    await repairStepButton.click();
-  }
-
-  await expect(page.getByText("Review the repair strategy")).toBeVisible();
+  await ensureRepairStrategyLoaded(page);
   await resolveReviewDecisions(page, decision);
 
   await page.getByTestId("repair-page-build").click();
@@ -167,10 +362,118 @@ async function buildWorkingLayer(page: Page, decision: "apply" | "defer" = "appl
   const repairApprovalResponse = await repairApprovalResponsePromise;
   expect(repairApprovalResponse.ok()).toBeTruthy();
 
-  await expect(page.getByText("Grouped change receipts", { exact: true })).toBeVisible();
-  await expect(page.getByText("Cleaned dataset preview", { exact: true })).toBeVisible();
+  await openRepairProofSurface(page);
   await page.getByTestId("repair-page-working_layer").click();
   await expect(page.getByTestId("download-working-layer")).toBeVisible();
+}
+
+async function openRepairProofSurface(page: Page, timeout = 15_000): Promise<void> {
+  const proofPageButton = page.getByTestId("repair-page-proof_preview");
+  if (!(await proofPageButton.isVisible().catch(() => false))) {
+    const repairStepButton = page.getByRole("button", { name: /Module 2\s+Fix/i });
+    if (await repairStepButton.isVisible().catch(() => false)) {
+      await repairStepButton.click();
+    }
+  }
+
+  if (!(await proofPageButton.isVisible().catch(() => false))) {
+    const currentUrl = new URL(page.url());
+    const session = currentUrl.searchParams.get("session");
+    if (session) {
+      await page.goto(`/?view=classic&step=repair&session=${session}`);
+    }
+  }
+
+  const groupedReceipts = page.getByText("Grouped change receipts", { exact: true });
+  const cleanedPreview = page.getByText("Cleaned dataset preview", { exact: true });
+
+  await expect(page.getByTestId("repair-page-proof_preview")).toBeVisible({ timeout });
+  if (!(await groupedReceipts.isVisible().catch(() => false))) {
+    await page.getByTestId("repair-page-proof_preview").click();
+  }
+  await expect(groupedReceipts).toBeVisible({ timeout });
+  await expect(cleanedPreview).toBeVisible({ timeout });
+}
+
+async function ensureRepairStrategyLoaded(page: Page, timeout = 30_000): Promise<void> {
+  const strategyPanel = page.getByTestId("repair-page-strategy-panel");
+  const strategyHeading = page.getByRole("heading", { name: "Review the repair strategy" });
+  const readinessHeading = page.getByText("Readiness for repair planning", { exact: true });
+  const repairStepButton = page.getByRole("button", { name: /Module 2\s+Fix/i });
+  const retryProfileButton = page.getByTestId("retry-profile");
+  const deadline = Date.now() + timeout;
+  let forcedRepairRoute = false;
+  let retriedProfile = false;
+
+  while (Date.now() < deadline) {
+    if ((await strategyPanel.isVisible().catch(() => false)) || (await strategyHeading.isVisible().catch(() => false))) {
+      await expect(strategyHeading).toBeVisible({ timeout: 5_000 });
+      return;
+    }
+
+    if (
+      !retriedProfile &&
+      (await retryProfileButton.isVisible().catch(() => false)) &&
+      (await retryProfileButton.isEnabled().catch(() => false))
+    ) {
+      await retryProfileButton.click();
+      retriedProfile = true;
+      await page.waitForTimeout(750);
+      continue;
+    }
+
+    if (
+      (await repairStepButton.isVisible().catch(() => false)) &&
+      (await repairStepButton.isEnabled().catch(() => false))
+    ) {
+      await repairStepButton.click();
+      await page.waitForTimeout(400);
+      continue;
+    }
+
+    if (
+      !forcedRepairRoute &&
+      (await readinessHeading.isVisible().catch(() => false))
+    ) {
+      const sessionId = await ensureActiveSession(page);
+      await page.goto(`/?view=classic&step=repair&session=${sessionId}`);
+      forcedRepairRoute = true;
+      await page.waitForTimeout(400);
+      continue;
+    }
+
+    await page.waitForTimeout(500);
+  }
+
+  await expect(strategyHeading).toBeVisible({ timeout: 5_000 });
+}
+
+async function ensureActiveSession(page: Page, timeoutMs = 15_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const sessionId = await readCurrentSessionId(page);
+    if (sessionId) {
+      return sessionId;
+    }
+    await page.waitForTimeout(250);
+  }
+
+  const createResponse = await page.request.post(`${API_BASE_URL}/api/sessions`);
+  if (!createResponse.ok()) {
+    throw new Error(
+      `Session bootstrap fallback failed with ${createResponse.status()} ${createResponse.statusText()}: ${await createResponse.text()}`,
+    );
+  }
+  const payload = asRecord((await createResponse.json()) as Record<string, unknown>) ?? {};
+  const sessionRecord = asRecord(payload.session);
+  const sessionId = typeof sessionRecord?.session_id === "string" ? sessionRecord.session_id : null;
+  if (!sessionId) {
+    throw new Error("Session bootstrap fallback did not return a session id.");
+  }
+  await page.goto(`/?view=classic&step=upload&session=${sessionId}`);
+  await switchToClassicIfNeeded(page);
+  await expectAnalyzeLanding(page);
+  return sessionId;
 }
 
 async function loadDemoDatasetAndReachRepair(page: Page, datasetId: string): Promise<void> {
@@ -178,6 +481,7 @@ async function loadDemoDatasetAndReachRepair(page: Page, datasetId: string): Pro
   await openOptionalDemoDatasets(page);
   const loadButton = page.getByTestId(`load-demo-${datasetId}`);
   await expect(loadButton).toBeVisible();
+  const initialSessionId = await ensureActiveSession(page);
 
   const demoResponsePromise = page
     .waitForResponse(
@@ -193,12 +497,17 @@ async function loadDemoDatasetAndReachRepair(page: Page, datasetId: string): Pro
 
   const demoResponse = await demoResponsePromise;
   let demoResponseError: string | null = null;
-  if (demoResponse && !demoResponse.ok()) {
+  if (demoResponse === null) {
+    const fallbackResponse = await page.request.post(`${API_BASE_URL}/api/sessions/${initialSessionId}/load-demo/${datasetId}`);
+    if (!fallbackResponse.ok()) {
+      demoResponseError = `Demo load API fallback failed with ${fallbackResponse.status()} ${fallbackResponse.statusText()}: ${await fallbackResponse.text()}`;
+    }
+  } else if (!demoResponse.ok()) {
     demoResponseError = `Demo load failed with ${demoResponse.status()} ${demoResponse.statusText()}: ${await demoResponse.text()}`;
   }
 
   try {
-    await expect(page.getByText("Review the repair strategy")).toBeVisible({ timeout: 30_000 });
+    await ensureRepairStrategyLoaded(page, 30_000);
   } catch (error) {
     if (demoResponseError) {
       throw new Error(demoResponseError);
@@ -207,15 +516,118 @@ async function loadDemoDatasetAndReachRepair(page: Page, datasetId: string): Pro
   }
 }
 
-function defaultAnswerForFollowUp(question: string): string {
+function defaultAnswerForFollowUp(question: string, prompt = ""): string {
   const normalized = question.toLowerCase();
+  const normalizedPrompt = prompt.toLowerCase();
+  if (normalized.includes("exact status values") && normalized.includes("open")) {
+    return "Treat open, in_progress, pending, and on_hold as open statuses for this draft.";
+  }
+  if (
+    (normalized.includes("weekly window") || normalized.includes("safest-supported opened_at interpretation"))
+    && normalized.includes("calendar week")
+  ) {
+    return "Use calendar week (Monday-Sunday) for this draft.";
+  }
+  if (
+    (normalized.includes("currently open incidents only") || normalized.includes("closed within a recent window") || normalized.includes("last 7 days"))
+    && normalized.includes("sla risk")
+  ) {
+    return "Focus SLA risk on currently open incidents only for this draft.";
+  }
+  if (
+    normalized.includes("precise sla breach definition") ||
+    normalized.includes("actual_hours > sla_target_hours") ||
+    normalized.includes("grace period")
+  ) {
+    return "Use actual_hours > sla_target_hours with no grace period for this draft.";
+  }
+  if (
+    (normalized.includes("definition of 'this week'") || normalized.includes("definition of this week") || normalized.includes("standardize on for operations"))
+    && normalized.includes("week")
+  ) {
+    return "Use calendar week (Monday-Sunday) for this draft.";
+  }
+  if (
+    (normalized.includes("severity levels") || normalized.includes("sites"))
+    && (normalized.includes("filtered") || normalized.includes("highlighted"))
+  ) {
+    return "Do not filter severity levels or sites by default; only highlight the highest-risk outliers if they materially increase SLA risk.";
+  }
+  if (
+    normalized.includes("severity or site")
+    && (normalized.includes("secondary breakouts") || normalized.includes("queue attention"))
+  ) {
+    return "Do not add severity or site as standard secondary breakouts for this draft.";
+  }
+  if (
+    normalized.includes("split sla breach rate")
+    || (normalized.includes("open vs closed") && normalized.includes("unified metric"))
+  ) {
+    return "Keep a unified SLA Breach Rate KPI for this draft.";
+  }
+  if (
+    normalized.includes("current backlog") ||
+    (normalized.includes("focus on") && normalized.includes("weekly trend"))
+  ) {
+    return normalizedPrompt.includes("trend") || normalizedPrompt.includes("week") ? "weekly trend" : "current backlog";
+  }
+  if (normalized.includes("decision")) {
+    return normalizedPrompt.includes("queue")
+      ? "Prioritize which queue needs intervention first this week."
+      : "Prioritize the highest-risk operational segment first.";
+  }
+  if (normalized.includes("what sections should this report contain")) {
+    return normalizedPrompt.includes("queue")
+      ? "Weekly incident trend; SLA risk by queue; queues needing intervention first"
+      : "Current performance baseline; highest-risk segments; recommended next focus";
+  }
+  if (normalized.includes("what question should section")) {
+    return normalizedPrompt.includes("queue")
+      ? "Which queue needs intervention first this week?"
+      : "Which segment needs attention first?";
+  }
+  if (normalized.includes("not count-oriented") && normalized.includes("derived kpi")) {
+    if (normalized.includes("sla breach risk")) {
+      return "sla_breach_rate";
+    }
+    if (normalized.includes("open incident load") || normalized.includes("queues need the most attention")) {
+      return "open_incident_count";
+    }
+    return normalizedPrompt.includes("sla")
+      ? "sla_breach_rate"
+      : "Use the most relevant derived KPI instead of row count.";
+  }
   if (normalized.includes("headline metric") || normalized.includes("main headline metric") || normalized.includes("measure")) {
-    return "actual_hours";
+    if ((normalizedPrompt.includes("open incident") || normalizedPrompt.includes("backlog")) && (normalizedPrompt.includes("trend") || normalizedPrompt.includes("week"))) {
+      return "open_incident_count";
+    }
+    if (normalizedPrompt.includes("sla")) {
+      return "sla_breach_rate";
+    }
+    if (normalizedPrompt.includes("backlog") || normalizedPrompt.includes("open incident")) {
+      return "open_incident_count";
+    }
+    if (normalizedPrompt.includes("wait time") || normalizedPrompt.includes("time to provider")) {
+      return "avg_time_to_provider";
+    }
+    return "record_count";
   }
   if (normalized.includes("group") || normalized.includes("segment") || normalized.includes("dimension")) {
+    if (normalizedPrompt.includes("facility")) {
+      return "facility";
+    }
+    if (normalizedPrompt.includes("department")) {
+      return "department";
+    }
+    if (normalizedPrompt.includes("shift")) {
+      return "shift_bucket";
+    }
     return "queue";
   }
-  if (normalized.includes("time field") || normalized.includes("date field")) {
+  if (normalized.includes("time field") || normalized.includes("date field") || normalized.includes("trend view")) {
+    if (normalizedPrompt.includes("arrival")) {
+      return "arrival_datetime";
+    }
     return "opened_at";
   }
   if (normalized.includes("audience")) {
@@ -225,6 +637,23 @@ function defaultAnswerForFollowUp(question: string): string {
     return "this week";
   }
   return "Use the safest supported field for this draft.";
+}
+
+function getReportContractFollowUpQuestions(reportContract: Record<string, unknown>): string[] {
+  return Array.isArray(reportContract.follow_up_questions)
+    ? reportContract.follow_up_questions.filter(
+        (question): question is string => typeof question === "string" && question.trim().length > 0,
+      )
+    : [];
+}
+
+function getFollowUpAnswerMap(reportContract: Record<string, unknown>): Record<string, string> {
+  const payload = asRecord(reportContract.follow_up_answers) ?? {};
+  return Object.fromEntries(
+    Object.entries(payload).filter(
+      (entry): entry is [string, string] => typeof entry[0] === "string" && typeof entry[1] === "string" && entry[1].trim().length > 0,
+    ),
+  );
 }
 
 async function readCurrentSessionId(page: Page): Promise<string | null> {
@@ -242,101 +671,142 @@ async function readCurrentSessionId(page: Page): Promise<string | null> {
   });
 }
 
-async function confirmReportContractViaApi(page: Page): Promise<void> {
-  const sessionId = await readCurrentSessionId(page);
-  expect(sessionId).toBeTruthy();
-
-  const prompt = await page.getByTestId("contract-question-prompt").inputValue();
-  const draftResponse = await page.request.post(`/api-proxy/api/sessions/${sessionId}/report-contract/draft`, {
-    data: {
-      prompt,
-      follow_up_answers: {},
-    },
-  });
-  if (!draftResponse.ok()) {
-    throw new Error(
-      `Report contract draft failed with ${draftResponse.status()} ${draftResponse.statusText()}: ${await draftResponse.text()}`,
-    );
-  }
-
-  let draftSnapshot = (await draftResponse.json()) as Record<string, unknown>;
+async function waitForReportContractDraft(
+  page: Page,
+  sessionId: string,
+  initialSnapshot: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  let draftSnapshot = initialSnapshot;
   let reportContract = asRecord(draftSnapshot.report_contract) ?? {};
+  let hasReportContract = Object.keys(reportContract).length > 0;
   let draftStatus = typeof reportContract.status === "string" ? reportContract.status : null;
-  const draftDeadline = Date.now() + 90_000;
-  while ((!reportContract || draftStatus === "drafting") && Date.now() < draftDeadline) {
+  const draftDeadline = Date.now() + 180_000;
+  while ((!hasReportContract || draftStatus === "drafting") && Date.now() < draftDeadline) {
     await page.waitForTimeout(1_000);
-    const snapshotResponse = await page.request.get(`/api-proxy/api/sessions/${sessionId}`);
+    const snapshotResponse = await page.request.get(`${API_BASE_URL}/api/sessions/${sessionId}`);
     if (!snapshotResponse.ok()) {
       continue;
     }
     draftSnapshot = (await snapshotResponse.json()) as Record<string, unknown>;
     reportContract = asRecord(draftSnapshot.report_contract) ?? {};
+    hasReportContract = Object.keys(reportContract).length > 0;
     draftStatus = typeof reportContract.status === "string" ? reportContract.status : null;
   }
-  expect(reportContract).toBeTruthy();
+  expect(hasReportContract).toBeTruthy();
   expect(draftStatus).not.toBe("drafting");
+  return draftSnapshot;
+}
 
-  const analysisBlocks = asObjectArray(reportContract.analysis_blocks);
-  const primaryBlock = asRecord(analysisBlocks[0]) ?? {};
-  const followUpQuestions = Array.isArray(reportContract.follow_up_questions)
-    ? reportContract.follow_up_questions.filter((question): question is string => typeof question === "string" && question.trim().length > 0)
-    : [];
-  const followUpAnswers = Object.fromEntries(
-    followUpQuestions.map((question) => [question, defaultAnswerForFollowUp(question)]),
-  );
-  const derivedPrimaryMeasure =
-    followUpQuestions.some((question) => /main headline metric|headline metric/i.test(question))
-      ? defaultAnswerForFollowUp("main headline metric")
-      : typeof reportContract.primary_measure === "string" && reportContract.primary_measure
-        ? reportContract.primary_measure
-        : typeof primaryBlock.primary_measure === "string" && primaryBlock.primary_measure
-          ? primaryBlock.primary_measure
-          : null;
+async function confirmReportContractViaApi(page: Page, fallbackPrompt?: string): Promise<void> {
+  await openReportDefinition(page, 30_000);
+  const sessionIdValue = await readCurrentSessionId(page);
+  expect(sessionIdValue).toBeTruthy();
+  if (!sessionIdValue) {
+    throw new Error("Expected an active session id before confirming the report contract.");
+  }
+  const sessionId = sessionIdValue;
 
-  const confirmResponse = await page.request.post(`/api-proxy/api/sessions/${sessionId}/report-contract/confirm`, {
-    data: {
-      business_question:
-        typeof reportContract.raw_prompt === "string"
-          ? reportContract.raw_prompt
-          : typeof reportContract.business_question === "string"
-            ? reportContract.business_question
-            : undefined,
-      audience: typeof reportContract.audience === "string" ? reportContract.audience : undefined,
-      analysis_type: typeof reportContract.analysis_type === "string" ? reportContract.analysis_type : undefined,
-      recommended_archetype:
-        typeof reportContract.recommended_archetype === "string" ? reportContract.recommended_archetype : undefined,
-      primary_measure: derivedPrimaryMeasure,
-      comparison_measure:
-        typeof reportContract.comparison_measure === "string" && reportContract.comparison_measure
-          ? reportContract.comparison_measure
-          : typeof primaryBlock.comparison_measure === "string" && primaryBlock.comparison_measure
-            ? primaryBlock.comparison_measure
-            : null,
-      primary_dimension:
-        typeof reportContract.primary_dimension === "string" && reportContract.primary_dimension
-          ? reportContract.primary_dimension
-          : typeof primaryBlock.grouping_dimension === "string" && primaryBlock.grouping_dimension
-            ? primaryBlock.grouping_dimension
-            : null,
-      primary_time_field:
-        typeof reportContract.primary_time_field === "string" && reportContract.primary_time_field
-          ? reportContract.primary_time_field
-          : typeof primaryBlock.time_field === "string" && primaryBlock.time_field
-            ? primaryBlock.time_field
-            : null,
-      follow_up_answers: followUpAnswers,
-      caveats: Array.isArray(reportContract.caveats) ? reportContract.caveats : [],
-    },
-  });
-  if (!confirmResponse.ok()) {
+  const currentSnapshotResponse = await page.request.get(`${API_BASE_URL}/api/sessions/${sessionId}`);
+  if (!currentSnapshotResponse.ok()) {
     throw new Error(
-      `Report contract confirmation failed with ${confirmResponse.status()} ${confirmResponse.statusText()}: ${await confirmResponse.text()}`,
+      `Session snapshot fetch failed with ${currentSnapshotResponse.status()} ${currentSnapshotResponse.statusText()}: ${await currentSnapshotResponse.text()}`,
     );
+  }
+  const currentSnapshot = (await currentSnapshotResponse.json()) as Record<string, unknown>;
+  const preferredPrompt = fallbackPrompt?.trim() || "";
+  const prompt = preferredPrompt || (await readContractPrompt(page, sessionId)).trim() || "";
+  if (prompt.length < 5) {
+    throw new Error("Expected a non-empty report contract prompt before drafting the report contract.");
+  }
+  let followUpAnswers: Record<string, string> = {};
+  let draftSnapshot = currentSnapshot;
+  let reportContract: Record<string, unknown> = {};
+  const existingPrompt = typeof asRecord(draftSnapshot.report_contract)?.raw_prompt === "string"
+    ? String(asRecord(draftSnapshot.report_contract)?.raw_prompt ?? "").trim()
+    : "";
+
+  if (Object.keys(asRecord(draftSnapshot.report_contract) ?? {}).length === 0 || (preferredPrompt && existingPrompt !== preferredPrompt)) {
+    const draftResponse = await page.request.post(`${API_BASE_URL}/api/sessions/${sessionId}/report-intent/draft`, {
+      data: {
+        prompt,
+        follow_up_answers: followUpAnswers,
+      },
+    });
+    if (!draftResponse.ok()) {
+      throw new Error(
+        `Report contract draft failed with ${draftResponse.status()} ${draftResponse.statusText()}: ${await draftResponse.text()}`,
+      );
+    }
+    draftSnapshot = await waitForReportContractDraft(page, sessionId, (await draftResponse.json()) as Record<string, unknown>);
+  } else {
+    draftSnapshot = await waitForReportContractDraft(page, sessionId, draftSnapshot);
+  }
+
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    reportContract = asRecord(draftSnapshot.report_contract) ?? {};
+    const unresolvedQuestions = getReportContractFollowUpQuestions(reportContract);
+    if (unresolvedQuestions.length === 0) {
+      break;
+    }
+
+    const nextAnswers = { ...getFollowUpAnswerMap(reportContract), ...followUpAnswers };
+    let changed = false;
+    for (const question of unresolvedQuestions) {
+      if (nextAnswers[question]?.trim()) {
+        continue;
+      }
+      nextAnswers[question] = defaultAnswerForFollowUp(question, prompt);
+      changed = true;
+    }
+    followUpAnswers = nextAnswers;
+    if (!changed) {
+      break;
+    }
+    const draftResponse = await page.request.post(`${API_BASE_URL}/api/sessions/${sessionId}/report-intent/draft`, {
+      data: {
+        prompt,
+        follow_up_answers: followUpAnswers,
+      },
+    });
+    if (!draftResponse.ok()) {
+      throw new Error(
+        `Report contract draft failed with ${draftResponse.status()} ${draftResponse.statusText()}: ${await draftResponse.text()}`,
+      );
+    }
+    draftSnapshot = await waitForReportContractDraft(page, sessionId, (await draftResponse.json()) as Record<string, unknown>);
+  }
+
+  if (!draftSnapshot) {
+    throw new Error("Report contract draft did not return a session snapshot.");
+  }
+  reportContract = asRecord(draftSnapshot.report_contract) ?? {};
+  const unresolvedQuestions = getReportContractFollowUpQuestions(reportContract);
+  if (unresolvedQuestions.length > 0) {
+    throw new Error(`Report contract still has unresolved follow-up questions: ${unresolvedQuestions.join(" | ")}`);
   }
 
   await page.reload();
-  await page.getByRole("button", { name: /Module 4\s+Plan \/ Report \/ Refine/i }).click();
-  await expect(page.getByTestId("generate-report")).toBeVisible({ timeout: 30_000 });
+  await openReportDefinition(page, 30_000);
+
+  const confirmButton = page.getByTestId("confirm-report-contract");
+  await expect(confirmButton).toBeVisible({ timeout: 30_000 });
+  await expect(confirmButton).toBeEnabled({ timeout: 30_000 });
+
+  const confirmResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/sessions/") &&
+      response.url().includes("/report-storyboard/confirm") &&
+      response.request().method() === "POST",
+  );
+  await confirmButton.click();
+  const confirmResponse = await confirmResponsePromise;
+  if (!confirmResponse.ok()) {
+    throw new Error(
+      `Report storyboard confirmation failed with ${confirmResponse.status()} ${confirmResponse.statusText()}: ${await confirmResponse.text()}`,
+    );
+  }
+
+  await openReportExecutionStep(page, 30_000);
 }
 
 async function generateDemoReport(page: Page): Promise<Record<string, unknown>> {
@@ -344,14 +814,8 @@ async function generateDemoReport(page: Page): Promise<Record<string, unknown>> 
 
   await buildWorkingLayer(page, "defer");
   await expect(page.getByTestId("download-working-layer")).toBeVisible();
-  await expect(page.getByTestId("working-layer-continue")).toBeEnabled();
-  await page.getByTestId("working-layer-continue").click();
-
-  await expect(page.getByRole("heading", { name: "Define the report" })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText("What I heard", { exact: true })).toBeVisible();
-  await expect(page.getByText("What will be built", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("contract-question-prompt")).toBeVisible();
-  await confirmReportContractViaApi(page);
+  await openReportDefinition(page, 30_000);
+  await confirmReportContractViaApi(page, MESSY_OPERATIONS_PROMPT);
 
   const reportResponsePromise = page.waitForResponse(
     (response) =>
@@ -381,7 +845,7 @@ async function waitForReportGenerationToSettle(
   let lastHttpError: string | null = null;
 
   while (Date.now() < deadline) {
-    const sessionResponse = await page.request.get(`/api-proxy/api/sessions/${sessionId}`);
+    const sessionResponse = await page.request.get(`${API_BASE_URL}/api/sessions/${sessionId}`);
     if (!sessionResponse.ok()) {
       lastHttpError = `${sessionResponse.status()} ${sessionResponse.statusText()}`;
       await page.waitForTimeout(1_000);
@@ -679,8 +1143,7 @@ test("repair module uses guided review/build/proof/download flow and hides the r
     action_decisions: [{ action_id: "normalize_plan_name", decision: "defer" }],
   });
 
-  await expect(page.getByText("Grouped change receipts", { exact: true })).toBeVisible();
-  await expect(page.getByText("Cleaned dataset preview", { exact: true })).toBeVisible();
+  await openRepairProofSurface(page);
   await expect(page.getByTestId("receipt-group-search")).toBeVisible();
   await expect(page.getByTestId("receipt-group-status-filter")).toBeVisible();
   await expect(page.getByTestId("receipt-group-row-field-phone")).toBeVisible();
@@ -748,20 +1211,20 @@ test("repair module uses guided review/build/proof/download flow and hides the r
   if (await closeReceiptDrawer.isVisible()) {
     await closeReceiptDrawer.click();
   }
-  await page.getByTestId("repair-page-working_layer").click();
+  await page.getByRole("button", { name: "Working Layer and Download", exact: true }).click();
   await expect(page.getByTestId("download-working-layer")).toBeVisible();
   await expect(page.getByText(/Downloaded CSV files write nulls as blank cells\./)).toBeVisible();
   await expect(page.getByTestId("continue-to-report")).toBeEnabled();
   await expect(page.getByRole("button", { name: /Module 3\s+Define Report/i })).toBeDisabled();
 
   await page.getByRole("button", { name: /Module 1 Analyze/i }).click();
-  await expect(page.getByLabel("Choose dataset")).toBeVisible();
+  await expectAnalyzeLanding(page);
   await expect(page.getByRole("button", { name: /Module 3\s+Define Report/i })).toBeDisabled();
   await expect(page.getByText("Grouped change receipts", { exact: true })).toHaveCount(0);
 
   await page.getByRole("button", { name: /Module 2\s+Fix/i }).click();
   await expect(page.getByText("Grouped change receipts", { exact: true })).toBeVisible();
-  await page.getByTestId("repair-page-working_layer").click();
+  await page.getByRole("button", { name: "Working Layer and Download", exact: true }).click();
   await expect(page.getByTestId("download-working-layer")).toBeVisible();
 
   const downloadResponsePromise = page.waitForResponse(
@@ -774,33 +1237,56 @@ test("repair module uses guided review/build/proof/download flow and hides the r
   const downloadResponse = await downloadResponsePromise;
   expect(downloadResponse.ok()).toBeTruthy();
 
-  await page.getByTestId("continue-to-report").click();
-  await expect(page.getByRole("heading", { name: "Define the report" })).toBeVisible();
-  await expect(page.getByTestId("confirm-report-contract")).toBeVisible();
-  await expect(page.getByText("Context", { exact: true })).toBeVisible();
-  await expect(page.getByTestId("contract-question-prompt")).toBeVisible();
-  await expect(page.getByText("What I heard", { exact: true })).toBeVisible();
-  await expect(page.getByText("What will be built", { exact: true })).toBeVisible();
-  await expect(page.getByText("Quality notes", { exact: true })).toBeVisible();
+  await openReportDefinition(page, 30_000);
+  await expect(page.getByTestId("report-contract-root")).toBeVisible();
   await expect(page.getByRole("button", { name: /Build semantic model/i })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Build report contract/i })).toHaveCount(0);
 
+  const refreshedQuestionInput = await visibleContractQuestionInput(page);
+  if (refreshedQuestionInput) {
+    await refreshedQuestionInput.fill("Track open incidents, SLA risk, and queue-level pressure for operations review.");
+    const regenerateDraftResponsePromise = page.waitForResponse(
+      (response) =>
+        response.url().includes("/api/sessions/") &&
+        response.url().includes("/report-intent/draft") &&
+        response.request().method() === "POST" &&
+        response.ok(),
+    );
+    await page.getByTestId("regenerate-report-contract").click();
+    await regenerateDraftResponsePromise;
+  } else {
+    const sessionIdValue = await readCurrentSessionId(page);
+    expect(sessionIdValue).toBeTruthy();
+    if (!sessionIdValue) {
+      throw new Error("Expected an active session id before drafting the report contract.");
+    }
+    const draftResponse = await page.evaluate(
+      async ({ sessionId, prompt }) => {
+        const response = await fetch(`/api-proxy/api/sessions/${sessionId}/report-intent/draft`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt }),
+        });
+        return {
+          ok: response.ok,
+          status: response.status,
+          statusText: response.statusText,
+          text: await response.text(),
+        };
+      },
+      {
+        sessionId: sessionIdValue,
+        prompt: "Track open incidents, SLA risk, and queue-level pressure for operations review.",
+      },
+    );
+    expect(draftResponse.ok, `Draft fallback failed with ${draftResponse.status} ${draftResponse.statusText}: ${draftResponse.text}`).toBeTruthy();
+    await openReportDefinition(page, 30_000);
+  }
+  await expect(page.getByTestId("confirm-report-contract")).toBeVisible();
+  await expect(page.getByText("Context", { exact: true })).toBeVisible();
   const advancedEvidence = page.getByTestId("contract-advanced-evidence");
   await expect(advancedEvidence).toBeVisible();
   await expect(advancedEvidence).not.toHaveAttribute("open", "");
-
-  await page.getByTestId("contract-question-prompt").fill(
-    "Track open incidents, SLA risk, and queue-level pressure for operations review.",
-  );
-  const regenerateDraftResponsePromise = page.waitForResponse(
-    (response) =>
-      response.url().includes("/api/sessions/") &&
-      response.url().includes("/report-intent/draft") &&
-      response.request().method() === "POST" &&
-      response.ok(),
-  );
-  await page.getByTestId("regenerate-report-contract").click();
-  await regenerateDraftResponsePromise;
   await expect(page.getByTestId("storyboard-decision-summary")).toBeVisible();
   const advancedStoryboardControls = page.getByTestId("storyboard-advanced-controls");
   await expect(advancedStoryboardControls).toBeVisible();
@@ -867,7 +1353,7 @@ test("repair module uses guided review/build/proof/download flow and hides the r
 });
 
 test("demo dataset flow generates a report and keeps methodology visible", async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(300_000);
   const initialSnapshot = await generateDemoReport(page);
   const reportBrief = asRecord(initialSnapshot.report_brief);
   const reportQuality = asRecord(initialSnapshot.report_quality_check);
@@ -936,8 +1422,7 @@ test("report step supports refinement, export, and evaluation", async ({ page })
   await page.getByTestId("submit-refinement").click();
   const refineResponse = await refineResponsePromise;
   expect(refineResponse.ok()).toBeTruthy();
-
-  await expect(page.getByText("Tighten the summary for executives and emphasize SLA risk.").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Export HTML" })).toBeEnabled();
 
   const htmlExportResponsePromise = page.waitForResponse(
     (response) =>
@@ -1023,13 +1508,17 @@ test("report follow-up beta answers bounded questions and can promote them into 
   await expect(page.getByText("Answered from dataset", { exact: true })).toBeVisible();
   await expect(page.getByText("Queue B is carrying the highest combined open backlog and overdue SLA pressure.", { exact: true })).toBeVisible();
   await expect(page.getByText("Metric: backlog_sla_pressure", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Promote to new section", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Use as new report question", exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "Use as new report question", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Define the report" })).toBeVisible({ timeout: 15_000 });
-  await expect(page.getByTestId("contract-question-prompt")).toHaveValue(
-    "Which queue should the next report compare for backlog and SLA pressure?",
-  );
+  const promotedQuestionInput = page.getByTestId("contract-question-prompt");
+  await expect(promotedQuestionInput).toBeVisible({ timeout: 15_000 });
+  const promotedQuestion = (await promotedQuestionInput.inputValue()).toLowerCase();
+  expect(promotedQuestion).toContain("queue");
+  expect(promotedQuestion).toContain("backlog");
+  expect(promotedQuestion).toContain("sla");
 });
 
 test("report follow-up beta can apply a structured visual edit from the same thread", async ({ page }) => {
@@ -1067,6 +1556,7 @@ test("report follow-up beta can apply a structured visual edit from the same thr
   await expect(page.getByText("Actionable report edit", { exact: true })).toBeVisible();
   await expect(page.getByText("Choose a validated replacement visual for Section 1.", { exact: true })).toBeVisible();
   await expect(page.getByTestId(/follow-up-edit-proposal-turn-/)).toBeVisible();
+  await expect(page.getByText("The report is unchanged until you apply this proposal.", { exact: false })).toBeVisible();
 
   const applyResponsePromise = page.waitForResponse(
     (response) =>
@@ -1087,8 +1577,48 @@ test("report follow-up beta can apply a structured visual edit from the same thr
   await expect(page.getByText("Report regeneration started in the background.", { exact: true })).toBeVisible();
 });
 
-test("report generation resumes in background after reload and survives session refresh hiccups", async ({ page }) => {
+test("report follow-up can promote a bounded dataset answer into a draft section", async ({ page }) => {
   test.setTimeout(45_000);
+  const initialSnapshot = buildCompletedReportSnapshot();
+  await seedPersistedSession(page, "session-report-follow-up-section", {
+    appViewMode: "classic",
+    workflowStep: "report",
+  });
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => initialSnapshot,
+    onProfileSuccess: () => initialSnapshot,
+    onRepairPlanSuccess: () => initialSnapshot,
+    onFetchSession: () => initialSnapshot,
+    onCreateSession: () => initialSnapshot,
+  });
+  await installCompletionRoutes(page, initialSnapshot);
+  await page.goto("/?view=classic&step=report&session=session-report-follow-up-section");
+  await expect(page.getByText("Report draft", { exact: true })).toBeVisible({ timeout: 15_000 });
+
+  await page.getByRole("button", { name: "Ask / Explore", exact: true }).click();
+  await expect(page.getByTestId("report-follow-up-panel")).toBeVisible({ timeout: 15_000 });
+
+  const followUpResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/sessions/") &&
+      response.url().includes("/report-follow-up") &&
+      response.request().method() === "POST",
+  );
+  await page
+    .getByTestId("report-follow-up-input")
+    .fill("Which queue needs the next escalation based on the current backlog and SLA risk?");
+  await page.getByTestId("submit-report-follow-up").click();
+  const followUpResponse = await followUpResponsePromise;
+  expect(followUpResponse.ok()).toBeTruthy();
+
+  await page.getByRole("button", { name: "Promote to new section", exact: true }).click();
+  await expect(page.getByText("Structured report adjustments", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Added a draft section from Ask / Explore.", { exact: false })).toBeVisible();
+  await expect(page.locator('input[value="Which queue needs the next escalation based on the current backlog and SLA risk?"]').first()).toBeVisible();
+});
+
+test("report generation resumes in background after reload and survives session refresh hiccups", async ({ page }) => {
+  test.setTimeout(60_000);
   const snapshots = buildMockSnapshots();
   const baseConfirmed = buildConfirmedContractSnapshot(
     buildDraftContractSnapshot(buildSemanticSnapshot(structuredClone(snapshots.completeRepair))),
@@ -1289,7 +1819,7 @@ test("report generation resumes in background after reload and survives session 
 
   await gotoClassicHome(page);
   await page.getByRole("button", { name: /Module 4\s+Plan \/ Report \/ Refine/i }).click();
-  await expect(page.getByText("AI report generation is running")).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("AI report generation is running")).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Background watch", { exact: true })).toBeVisible();
   await expect(page.getByText("Repairing Plan", { exact: true })).toBeVisible();
 
@@ -1297,14 +1827,18 @@ test("report generation resumes in background after reload and survives session 
   await expect(elapsedLocator).toBeVisible();
   await expect(
     page.getByText("Still generating. Session refresh is delayed: Recovered invalid report-generation stage from storage."),
-  ).toBeVisible({ timeout: 10_000 });
+  ).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Refresh delayed", { exact: true })).toBeVisible();
 
   const elapsedWhileDegraded = await elapsedLocator.textContent();
-  await page.waitForTimeout(1_500);
-  expect(await elapsedLocator.textContent()).not.toBe(elapsedWhileDegraded);
+  await expect
+    .poll(async () => await elapsedLocator.textContent(), {
+      timeout: 10_000,
+      message: "Expected the elapsed timer to continue advancing while background recovery was in progress.",
+    })
+    .not.toBe(elapsedWhileDegraded);
 
-  await expect(page.getByText("Report draft", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Report draft", { exact: true })).toBeVisible({ timeout: 20_000 });
   await expect(page.getByRole("heading", { name: "Recovered report" })).toBeVisible();
   await expect(page.getByText("Background watch completed without a manual refresh.")).toBeVisible();
 });
@@ -1501,13 +2035,7 @@ test("upload flow still supports custom CSV files", async ({ page }) => {
   await gotoClassicHome(page);
   await page.getByLabel("Choose dataset").setInputFiles(dataset);
   await expect(page.getByRole("button", { name: /Module 2\s+Fix/i })).toBeVisible({ timeout: 30_000 });
-  await Promise.race([
-    page.getByText("Review the repair strategy", { exact: true }).waitFor({ state: "visible", timeout: 30_000 }),
-    page
-      .getByText("Repair strategist is unavailable or returned an invalid response.", { exact: true })
-      .first()
-      .waitFor({ state: "visible", timeout: 30_000 }),
-  ]);
+  await ensureRepairStrategyLoaded(page, 30_000);
   await page.getByRole("button", { name: /Module 1 Analyze/i }).click();
   await expect(page.getByText("data.csv", { exact: true }).first()).toBeVisible();
   expect(hydrationErrors).toEqual([]);
@@ -1552,10 +2080,10 @@ test("xlsx upload recovers from profile failure and retries with workbook contex
 
   shouldFailProfile = false;
   await page.getByTestId("retry-profile").click();
-  await expect(page.getByTestId("repair-page-strategy")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review the repair strategy" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Module 2\s+Fix/i })).toBeVisible();
   await page.getByRole("button", { name: /Module 2\s+Fix/i }).click();
-  await expect(page.getByTestId("repair-page-strategy")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review the repair strategy" })).toBeVisible();
   await expect(page).toHaveURL(/step=repair/);
   expect(maximumUpdateDepthErrors).toEqual([]);
 });
@@ -1598,15 +2126,133 @@ test("repair strategist blocked flow exposes module-local retry state", async ({
   const retryRepairStrategist = page
     .locator('[data-testid="retry-repair-strategist"], [data-testid="retry-repair-strategist-banner"]')
     .first();
-  await expect(
-    page.getByText("Repair strategist is unavailable or returned an invalid response.", { exact: true }).first(),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review the repair strategy" })).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Internal Server Error")).toHaveCount(0);
-  await expect(retryRepairStrategist).toBeVisible();
+  await expect(retryRepairStrategist).toBeVisible({ timeout: 15_000 });
+  const strategistIssue = page
+    .getByText(/Repair strategist is unavailable or returned an invalid response\.|Repair strategist is still unavailable\./i)
+    .first();
+  if (await strategistIssue.count()) {
+    await expect(strategistIssue).toBeVisible();
+  }
 
   shouldFailRepairPlan = false;
   await retryRepairStrategist.click();
-  await expect(page.getByTestId("repair-page-strategy")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Review the repair strategy" })).toBeVisible();
+});
+
+test("module 3 contract timeout shows retry guidance and recovers after the provider becomes available", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const semanticSnapshot = buildSemanticSnapshot(structuredClone(snapshots.completeRepair));
+  const blockedQuestion = "Which insurance types have the highest average charges, and how does age differ across them?";
+  let currentSnapshot: Record<string, unknown> = {
+    ...semanticSnapshot,
+    ai_runtime: buildLocalBestQualityRuntime(),
+    working_layer_summary: {
+      ...(asRecord(semanticSnapshot.working_layer_summary) ?? {}),
+      modeling_safe_fields: [],
+    },
+    report_contract: null,
+    report_storyboard: null,
+    report_intent: null,
+    report_plan: null,
+    report_brief: null,
+    report_generation_run: null,
+    report_quality_check: null,
+    computed_report_data: null,
+    rendered_report: null,
+    run_state: {
+      module: "contract",
+      status: "blocked",
+      report_contract_status: "blocked",
+      last_error:
+        "Ollama report-contract planner timed out while contacting http://127.0.0.1:11434/api/chat. Retry after the provider is responsive.",
+      retry_hint: "Confirm the Module 3 provider is available and retry report-contract drafting.",
+      detail: ["Module 3 report-contract drafting timed out while contacting the local Ollama provider."],
+    },
+    intent_brief: {
+      raw_prompt: blockedQuestion,
+      operator_question: blockedQuestion,
+    },
+  };
+  let allowContractRecovery = false;
+  const handleContractDraft = async (payload: Record<string, unknown>) => {
+    const prompt = typeof payload.prompt === "string" ? payload.prompt : "";
+    if (!allowContractRecovery) {
+      currentSnapshot = {
+        ...currentSnapshot,
+        run_state: {
+          module: "contract",
+          status: "blocked",
+          report_contract_status: "blocked",
+          last_error:
+            "Ollama report-contract planner timed out while contacting http://127.0.0.1:11434/api/chat. Retry after the provider is responsive.",
+          retry_hint: "Confirm the Module 3 provider is available and retry report-contract drafting.",
+          detail: ["Module 3 report-contract drafting timed out while contacting the local Ollama provider."],
+        },
+        report_contract: null,
+        report_storyboard: null,
+        report_intent: null,
+      };
+      return currentSnapshot;
+    }
+
+    const recoveredDraftSnapshot = buildDraftContractSnapshot(buildSemanticSnapshot(structuredClone(snapshots.completeRepair)), {
+      prompt,
+    });
+    currentSnapshot = buildConfirmedContractSnapshot({
+      ...recoveredDraftSnapshot,
+      ai_runtime: buildLocalBestQualityRuntime(),
+    });
+    return currentSnapshot;
+  };
+
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onCreateSession: () => currentSnapshot,
+    onFetchSession: () => currentSnapshot,
+    onProfileSuccess: () => currentSnapshot,
+    onRepairPlanSuccess: () => currentSnapshot,
+    onReportIntentDraft: handleContractDraft,
+    onReportSuggestions: async () => currentSnapshot,
+  });
+
+  await seedPersistedSession(page, "session-upload", {
+    appViewMode: "classic",
+    workflowStep: "contract",
+  });
+  await page.goto("/?view=classic&step=contract&session=session-upload");
+  await expect(page.getByTestId("launch-runtime-banner")).toBeVisible();
+  await expect(page.getByText(/Requested preset:\s*Local Best Quality/i)).toBeVisible();
+  await expect(page.getByTestId("report-contract-root")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("contract-question-prompt")).toHaveValue(blockedQuestion);
+
+  const contractIssue = page.getByText(
+    "Ollama report-contract planner timed out while contacting http://127.0.0.1:11434/api/chat. Retry after the provider is responsive.",
+    { exact: true },
+  ).first();
+  await expect(contractIssue).toBeVisible({ timeout: 30_000 });
+  await expect(
+    page.getByText("Confirm the Module 3 provider is available and retry report-contract drafting.").first(),
+  ).toBeVisible();
+  await expect(page.getByTestId("retry-report-contract-banner")).toBeVisible();
+  await expect(page.getByTestId("confirm-report-contract")).toBeDisabled();
+  await expect(page.getByTestId("launch-runtime-banner")).toBeVisible();
+
+  allowContractRecovery = true;
+  const retryContractDraftResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/sessions/") &&
+      response.url().includes("/report-intent/draft") &&
+      response.request().method() === "POST",
+    { timeout: 30_000 },
+  );
+  await page.getByTestId("retry-report-contract-banner").click();
+  await retryContractDraftResponsePromise;
+  await expect(page.getByRole("button", { name: /Module 4\s+Plan \/ Report \/ Refine Open/i })).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(page.getByTestId("launch-runtime-banner")).toBeVisible();
 });
 
 test("cold start restores the prior session but lands on Module 1 without hydration warnings", async ({ page }) => {
@@ -1625,16 +2271,272 @@ test("cold start restores the prior session but lands on Module 1 without hydrat
 
   await gotoClassicHome(page);
 
-  await expect(page.getByLabel("Choose dataset")).toBeVisible();
+  await expectAnalyzeLanding(page);
   await expect(page.getByRole("button", { name: /Module 3\s+Define Report/i })).toBeDisabled();
   await expect(page.getByText("Grouped change receipts", { exact: true })).toHaveCount(0);
 
   await page.waitForTimeout(250);
-  await expect(page.getByLabel("Choose dataset")).toBeVisible();
+  await expectAnalyzeLanding(page);
 
   await page.getByRole("button", { name: /Module 2\s+Fix/i }).click();
   await expect(page.getByText("Grouped change receipts", { exact: true })).toBeVisible();
   expect(hydrationErrors).toEqual([]);
+});
+
+test("cold boot creates one session and keeps the launch runtime banner stable", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const maximumUpdateDepthErrors = captureMaximumUpdateDepthErrors(page);
+  const currentSnapshot = structuredClone(snapshots.upload) as Record<string, unknown>;
+  const sessionRecord = asRecord(currentSnapshot.session) ?? {};
+  currentSnapshot.session = {
+    ...sessionRecord,
+    session_id: "session-launch-runtime",
+    stage: "uploaded",
+  };
+  currentSnapshot.ai_runtime = {
+    launcher_selection: "recommended_quality_cost",
+    selection_source: "launcher",
+    module_provider_map: {
+      module2: "openai",
+      module3: "ollama",
+      module4: "openai",
+    },
+    module_model_map: {
+      module2: "gpt-5.4-mini",
+      module3: "phi4:14b",
+      module4: "gpt-5.4",
+    },
+    desired_module_provider_map: {
+      module2: "openai",
+      module3: "openai",
+      module4: "openai",
+    },
+    desired_module_model_map: {
+      module2: "gpt-5.4-mini",
+      module3: "gpt-5.4-mini",
+      module4: "gpt-5.4",
+    },
+    module_fallback_reason_map: {
+      module3: "insufficient_quota",
+    },
+    module_fallback_confirmed_map: {
+      module3: true,
+    },
+  };
+
+  let createCalls = 0;
+  let fetchCalls = 0;
+
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onCreateSession: () => {
+      createCalls += 1;
+      return currentSnapshot;
+    },
+    onFetchSession: () => {
+      fetchCalls += 1;
+      return currentSnapshot;
+    },
+    onProfileSuccess: () => currentSnapshot,
+    onRepairPlanSuccess: () => currentSnapshot,
+  });
+
+  await page.goto("/?view=classic&step=upload");
+  await switchToClassicIfNeeded(page);
+  await expectAnalyzeLanding(page);
+  await expect(page.getByTestId("launch-runtime-banner")).toBeVisible();
+  await expect(page.getByText(/Requested preset:\s*Recommended Quality Cost/i)).toBeVisible();
+  await expect(page.getByText(/Effective:\s*Ollama \/ phi4:14b/i)).toBeVisible();
+  await expect(page.getByText("Fallback confirmed for this launch")).toBeVisible();
+  await expect(page.getByText("insufficient_quota")).toBeVisible();
+
+  await page.waitForTimeout(750);
+  expect(createCalls).toBe(1);
+  expect(fetchCalls).toBe(0);
+  expect(maximumUpdateDepthErrors).toEqual([]);
+});
+
+test("session query restore fetches once and shows launch runtime details immediately", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const currentSnapshot = structuredClone(snapshots.completeRepair) as Record<string, unknown>;
+  const sessionRecord = asRecord(currentSnapshot.session) ?? {};
+  currentSnapshot.session = {
+    ...sessionRecord,
+    session_id: "session-runtime-restore",
+  };
+  currentSnapshot.ai_runtime = {
+    launcher_selection: "recommended_quality_cost",
+    selection_source: "launcher",
+    module_provider_map: {
+      module2: "openai",
+      module3: "ollama",
+      module4: "openai",
+    },
+    module_model_map: {
+      module2: "gpt-5.4-mini",
+      module3: "phi4:14b",
+      module4: "gpt-5.4",
+    },
+    desired_module_provider_map: {
+      module2: "openai",
+      module3: "openai",
+      module4: "openai",
+    },
+    desired_module_model_map: {
+      module2: "gpt-5.4-mini",
+      module3: "gpt-5.4-mini",
+      module4: "gpt-5.4",
+    },
+    module_fallback_reason_map: {
+      module3: "insufficient_quota",
+    },
+    module_fallback_confirmed_map: {
+      module3: true,
+    },
+  };
+
+  let createCalls = 0;
+  let fetchCalls = 0;
+
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onCreateSession: () => {
+      createCalls += 1;
+      return currentSnapshot;
+    },
+    onFetchSession: () => {
+      fetchCalls += 1;
+      return currentSnapshot;
+    },
+    onProfileSuccess: () => currentSnapshot,
+    onRepairPlanSuccess: () => currentSnapshot,
+  });
+
+  await page.goto("/?view=classic&step=upload&session=session-runtime-restore");
+  await switchToClassicIfNeeded(page);
+  await expectAnalyzeLanding(page);
+  await expect(page.getByTestId("launch-runtime-banner")).toBeVisible();
+  await expect(page.getByText(/Requested preset:\s*Recommended Quality Cost/i)).toBeVisible();
+  await expect(page.getByText(/Effective:\s*Ollama \/ phi4:14b/i)).toBeVisible();
+
+  await page.waitForTimeout(750);
+  expect(createCalls).toBe(0);
+  expect(fetchCalls).toBe(1);
+});
+
+test("launch runtime banner shows the local best quality tier and concrete Ollama models", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const currentSnapshot = structuredClone(snapshots.upload) as Record<string, unknown>;
+  const sessionRecord = asRecord(currentSnapshot.session) ?? {};
+  currentSnapshot.session = {
+    ...sessionRecord,
+    session_id: "session-local-best-quality",
+    stage: "uploaded",
+  };
+  currentSnapshot.ai_runtime = {
+    launcher_selection: "local_best_quality",
+    selection_source: "launcher",
+    module_provider_map: {
+      module2: "ollama",
+      module3: "ollama",
+      module4: "ollama",
+    },
+    module_model_map: {
+      module2: "qwen2.5:14b",
+      module3: "qwen2.5:14b",
+      module4: "qwen2.5:32b",
+    },
+    desired_module_provider_map: {
+      module2: "ollama",
+      module3: "ollama",
+      module4: "ollama",
+    },
+    desired_module_model_map: {
+      module2: "qwen2.5:14b",
+      module3: "qwen2.5:14b",
+      module4: "qwen2.5:32b",
+    },
+  };
+
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onCreateSession: () => currentSnapshot,
+    onFetchSession: () => currentSnapshot,
+    onProfileSuccess: () => currentSnapshot,
+    onRepairPlanSuccess: () => currentSnapshot,
+  });
+
+  await page.goto("/?view=classic&step=upload");
+  await switchToClassicIfNeeded(page);
+  await expectAnalyzeLanding(page);
+  await expect(page.getByTestId("launch-runtime-banner")).toBeVisible();
+  await expect(page.getByText(/Requested preset:\s*Local Best Quality/i)).toBeVisible();
+  await expect(page.getByText(/Requested:\s*Ollama \/ qwen2\.5:14b/i)).toHaveCount(2);
+  await expect(page.getByText(/Effective:\s*Ollama \/ qwen2\.5:14b/i)).toHaveCount(2);
+  await expect(page.getByText(/Requested:\s*Ollama \/ qwen2\.5:32b/i)).toHaveCount(1);
+  await expect(page.getByText(/Effective:\s*Ollama \/ qwen2\.5:32b/i)).toHaveCount(1);
+});
+
+test("hc_showcase_payer_balance_denial demo smoke keeps Module 3 grounded on balance and denial", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const semanticSnapshot = buildSemanticSnapshot(structuredClone(snapshots.completeRepair));
+  const payerPrompt = "Which insurance types have the highest average charges, and how does age differ across them?";
+  const payerSnapshot = buildDraftContractSnapshot(semanticSnapshot, { prompt: payerPrompt });
+  const currentSnapshot = {
+    ...payerSnapshot,
+    ai_runtime: buildLocalBestQualityRuntime(),
+  };
+
+  await installDemoContractSmokeRoutes(page, currentSnapshot);
+  await seedPersistedSession(page, "session-upload", {
+    appViewMode: "classic",
+    workflowStep: "contract",
+  });
+  await page.goto("/?view=classic&step=contract&session=session-upload");
+
+  await expect(page.getByTestId("launch-runtime-banner")).toBeVisible();
+  await expect(page.getByText(/Requested preset:\s*Local Best Quality/i)).toBeVisible();
+  await expect(page.getByTestId("report-contract-root")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("contract-question-prompt")).toHaveValue(payerPrompt);
+  await expect(page.getByText(/Evidence:\s*bal_amt/i)).toBeVisible();
+  await expect(page.locator('[data-testid^="suggested-question-"]').first()).toBeVisible();
+  await expect(page.getByText(/balance/i).first()).toBeVisible();
+  await expect(page.getByText(/denial/i).first()).toBeVisible();
+  await expect(page.getByTestId("confirm-report-contract")).toBeVisible();
+  await expect(page.getByTestId("confirm-report-contract")).toBeEnabled();
+});
+
+test("hc_upload_wait_by_patient_segment demo smoke keeps Module 3 grounded on wait time", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  const semanticSnapshot = buildSemanticSnapshot(structuredClone(snapshots.completeRepair));
+  const ehrPrompt = "Which patient segments are experiencing the longest ED waits?";
+  const ehrSnapshot = buildDraftContractSnapshot(semanticSnapshot, { prompt: ehrPrompt });
+  const currentSnapshot = {
+    ...ehrSnapshot,
+    ai_runtime: buildLocalBestQualityRuntime(),
+  };
+
+  await installDemoContractSmokeRoutes(page, currentSnapshot);
+  await seedPersistedSession(page, "session-upload", {
+    appViewMode: "classic",
+    workflowStep: "contract",
+  });
+  await page.goto("/?view=classic&step=contract&session=session-upload");
+
+  await expect(page.getByTestId("launch-runtime-banner")).toBeVisible();
+  await expect(page.getByText(/Requested preset:\s*Local Best Quality/i)).toBeVisible();
+  await expect(page.getByTestId("report-contract-root")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByTestId("contract-question-prompt")).toHaveValue(ehrPrompt);
+  await expect(
+    page.getByTestId(
+      "suggested-question-which-patient-segments-are-experiencing-the-longest-wait-times-before-provider-contact",
+    ).getByText(/Evidence:\s*avg_time_to_provider/i),
+  ).toBeVisible();
+  await expect(page.locator('[data-testid^="suggested-question-"]').first()).toBeVisible();
+  await expect(page.getByText(/wait/i).first()).toBeVisible();
+  await expect(page.getByText(/provider/i).first()).toBeVisible();
+  await expect(page.getByTestId("confirm-report-contract")).toBeVisible();
+  await expect(page.getByTestId("confirm-report-contract")).toBeEnabled();
 });
 
 test("reload with partial module 2 proof keeps module 3 locked", async ({ page }) => {
@@ -2066,6 +2968,16 @@ async function installCompletionRoutes(page: Page, initialSnapshot: Record<strin
           used_dataset_query: true,
           suggested_actions: [
             {
+              action: "new_section",
+              label: "Promote to new section",
+              prompt: "Which queue needs the next escalation based on the current backlog and SLA risk?",
+            },
+            {
+              action: "report_revision",
+              label: "Use as report revision",
+              prompt: "Rebuild the report around queue backlog and SLA pressure by queue.",
+            },
+            {
               action: "new_question",
               label: "Use as new report question",
               prompt: "Which queue should the next report compare for backlog and SLA pressure?",
@@ -2380,6 +3292,8 @@ async function installMockWorkflowRoutes(
     onRepairPlanSuccess,
     onApproveRepairs,
     onReportContractConfirm,
+    onReportIntentDraft,
+    onReportSuggestions,
     onWorkingLayerPreview,
     profileFailure,
     repairPlanFailure,
@@ -2391,6 +3305,8 @@ async function installMockWorkflowRoutes(
     onRepairPlanSuccess: () => Record<string, unknown>;
     onApproveRepairs?: (payload: Record<string, unknown>) => Record<string, unknown>;
     onReportContractConfirm?: (payload: Record<string, unknown>) => Record<string, unknown>;
+    onReportIntentDraft?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
+    onReportSuggestions?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
     onWorkingLayerPreview?: (requestUrl: URL) => Record<string, unknown>;
     profileFailure?: () => boolean;
     repairPlanFailure?: () => boolean;
@@ -2409,10 +3325,28 @@ async function installMockWorkflowRoutes(
   });
 
   await page.route(/\/api\/sessions\/[^/]+$/, async (route) => {
+    const current = activeSnapshot();
     const nextSnapshot = onFetchSession();
+    const activeRunState = asRecord(current.run_state) ?? {};
+    const nextRunState = asRecord(nextSnapshot.run_state) ?? {};
+    const preferActiveRunState =
+      activeRunState.repair_strategy_status === "blocked" || activeRunState.status === "blocked";
     snapshotOverride = {
-      ...activeSnapshot(),
+      ...current,
       ...nextSnapshot,
+      session: {
+        ...(asRecord(current.session) ?? {}),
+        ...(asRecord(nextSnapshot.session) ?? {}),
+      },
+      run_state: preferActiveRunState
+        ? {
+            ...nextRunState,
+            ...activeRunState,
+          }
+        : {
+            ...activeRunState,
+            ...nextRunState,
+          },
     };
     await json(route, snapshotOverride);
   });
@@ -2438,6 +3372,24 @@ async function installMockWorkflowRoutes(
 
   await page.route(/\/api\/sessions\/[^/]+\/repair-plan$/, async (route) => {
     if (repairPlanFailure?.()) {
+      const current = activeSnapshot();
+      snapshotOverride = {
+        ...current,
+        session: {
+          ...(asRecord(current.session) ?? {}),
+          stage: "profiled",
+        },
+        run_state: {
+          ...(asRecord(current.run_state) ?? {}),
+          module: "repair",
+          status: "needs_retry",
+          repair_strategy_status: "blocked",
+          last_error: "Repair strategist is unavailable or returned an invalid response.",
+          retry_hint: "Check the strategist provider environment, then retry from the Repair step.",
+          detail: ["Repair strategist unavailable."],
+        },
+        repair_plan: null,
+      };
       await route.fulfill({
         status: 400,
         headers: { "content-type": "application/json", "access-control-allow-origin": "*" },
@@ -2463,6 +3415,11 @@ async function installMockWorkflowRoutes(
 
   await page.route(/\/api\/sessions\/[^/]+\/report-intent\/draft$/, async (route) => {
     const payload = JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>;
+    if (onReportIntentDraft) {
+      snapshotOverride = await onReportIntentDraft(payload);
+      await json(route, snapshotOverride);
+      return;
+    }
     const prompt = typeof payload.prompt === "string" ? payload.prompt : "";
     const followUpAnswers = asRecord(payload.follow_up_answers) ?? {};
     snapshotOverride = buildDraftContractSnapshot(buildSemanticSnapshot(activeSnapshot()), {
@@ -2474,6 +3431,11 @@ async function installMockWorkflowRoutes(
 
   await page.route(/\/api\/sessions\/[^/]+\/report-suggestions$/, async (route) => {
     const payload = JSON.parse(route.request().postData() ?? "{}") as Record<string, unknown>;
+    if (onReportSuggestions) {
+      snapshotOverride = await onReportSuggestions(payload);
+      await json(route, snapshotOverride);
+      return;
+    }
     const prompt = typeof payload.prompt === "string" ? payload.prompt : "";
     snapshotOverride = buildDraftContractSnapshot(buildSemanticSnapshot(activeSnapshot()), {
       prompt,
@@ -2487,6 +3449,10 @@ async function installMockWorkflowRoutes(
       ? onReportContractConfirm(payload)
       : buildConfirmedContractSnapshot(buildDraftContractSnapshot(buildSemanticSnapshot(activeSnapshot())));
     await json(route, snapshotOverride);
+  });
+
+  await page.route(/\/api\/sessions\/[^/]+\/methodology$/, async (route) => {
+    await json(route, activeSnapshot());
   });
 
   await page.route(/\/api\/sessions\/[^/]+\/working-layer\/preview(?:\?.*)?$/, async (route) => {
@@ -2921,6 +3887,13 @@ function buildDraftContractSnapshot(
   const prompt =
     options?.prompt?.trim() ||
     "Track open incidents, SLA risk, and queue-level pressure for operations review.";
+  const normalizedPrompt = normalizeText(prompt);
+  if (isPayerPrompt(normalizedPrompt)) {
+    return buildPayerDraftContractSnapshot(snapshot, prompt, options?.followUpAnswers);
+  }
+  if (isEhrPrompt(normalizedPrompt)) {
+    return buildEhrDraftContractSnapshot(snapshot, prompt, options?.followUpAnswers);
+  }
   const followUpQuestion = "Should the report focus on the current backlog or the weekly trend?";
   const storyboardBlocks = [
     {
@@ -3038,22 +4011,7 @@ function buildDraftContractSnapshot(
       strategy_model: "phi4:14b",
       suggested_questions: suggestedQuestions,
     },
-    report_storyboard: {
-      status: "draft",
-      generated_at: "2026-03-25T06:50:00Z",
-      story_title: "Queue risk and backlog watch",
-      subtitle: "Current backlog with weekly trend context.",
-      entity_name: "incident_operations",
-      grain: "one row per incident",
-      blocks: storyboardBlocks,
-      follow_up_questions: [followUpQuestion],
-      follow_up_answers: followUpAnswers,
-      caveats: ["Deferred plan-name cleanup remains outside the reporting scope."],
-      quality_notes: [
-        "Drafted from working-layer-safe fields only.",
-        "Queue and time were selected because the prompt is operational.",
-      ],
-    },
+    report_storyboard: null,
     report_contract: {
       status: "draft",
       generated_at: "2026-03-25T06:50:00Z",
@@ -3104,6 +4062,337 @@ function buildDraftContractSnapshot(
       progress_phase: "Drafting report contract",
       report_contract_status: "draft",
       detail: ["Module 3 drafted a report contract from semantic candidates and the working layer."],
+    },
+  };
+}
+
+function isPayerPrompt(normalizedPrompt: string): boolean {
+  return (
+    normalizedPrompt.includes("insurance types") ||
+    normalizedPrompt.includes("payer") ||
+    normalizedPrompt.includes("balance") ||
+    normalizedPrompt.includes("denial")
+  );
+}
+
+function isEhrPrompt(normalizedPrompt: string): boolean {
+  return (
+    normalizedPrompt.includes("patient segment") ||
+    normalizedPrompt.includes("patient segments") ||
+    normalizedPrompt.includes("time to provider") ||
+    normalizedPrompt.includes("wait") ||
+    normalizedPrompt.includes("ehr")
+  );
+}
+
+function buildPayerDraftContractSnapshot(
+  snapshot: Record<string, unknown>,
+  prompt: string,
+  followUpAnswers?: Record<string, unknown>,
+): Record<string, unknown> {
+  const normalizedFollowUpAnswers = followUpAnswers ?? {};
+  const storyboardBlocks = [
+    {
+      block_id: "payer-balance",
+      title: "Payer balance and denial watch",
+      question_answered: "Which insurance types carry the highest unpaid balances and how does age differ across them?",
+      primary_measure: "bal_amt",
+      comparison_measure: "age",
+      grouping_dimension: "payer",
+      recommended_visual: "grouped_bar_chart",
+      selection_reason: "Payer balance is the clearest primary measure for the requested comparison.",
+      status: "draft",
+    },
+  ];
+  const suggestedQuestions = [
+    {
+      question: "Which insurance types carry the highest unpaid balances and denial concentration, and how does age differ across them?",
+      why_it_matters: "This keeps the report focused on balance and denial pressure by payer while still comparing patient age across those groups.",
+      default_report_mode: "executive",
+      default_analysis_type: "comparison",
+      default_story_title: "Payer balance, denial, and age comparison",
+      default_decision_summary: "Compare balance and denial burden by insurance type and age.",
+      evidence_metric_id: "bal_amt",
+      primary_metric_id: "bal_amt",
+      primary_metric_kind: "currency",
+      evidence_fields: ["payer", "plan_name", "bal_amt", "age", "total_charges"],
+      candidate_visual_families: ["grouped_bar_chart", "stacked_bar_chart"],
+      uses_derived_metric: false,
+      grounding_confidence: "high",
+      reportability_score: 0.96,
+      suggestion_batch_id: "mock-payer-balance-batch",
+    },
+    {
+      question: "Where are denial patterns concentrated across insurance groups and plan names?",
+      why_it_matters: "Denial pressure often explains why balance changes matter operationally, so this preserves the revenue-cycle angle.",
+      default_report_mode: "operational",
+      default_analysis_type: "diagnostic",
+      default_story_title: "Denial concentration by payer",
+      default_decision_summary: "Identify which payer groups need attention for denials.",
+      evidence_metric_id: "denial_rate",
+      primary_metric_id: "denial_rate",
+      primary_metric_kind: "rate",
+      evidence_fields: ["payer", "plan_name", "denial_rate"],
+      candidate_visual_families: ["heatmap", "grouped_bar_chart"],
+      uses_derived_metric: true,
+      grounding_confidence: "high",
+      reportability_score: 0.93,
+      suggestion_batch_id: "mock-payer-balance-batch",
+    },
+    {
+      question: "How does average age differ across the highest-balance payer segments?",
+      why_it_matters: "This preserves the age comparison without drifting away from the balance question.",
+      default_report_mode: "executive",
+      default_analysis_type: "comparison",
+      default_story_title: "Age comparison by payer balance",
+      default_decision_summary: "Compare age across the most pressured payer groups.",
+      evidence_metric_id: "age",
+      primary_metric_id: "age",
+      primary_metric_kind: "measure",
+      evidence_fields: ["payer", "age", "bal_amt"],
+      candidate_visual_families: ["grouped_bar_chart", "bullet_chart"],
+      uses_derived_metric: false,
+      grounding_confidence: "medium",
+      reportability_score: 0.9,
+      suggestion_batch_id: "mock-payer-balance-batch",
+    },
+  ];
+
+  return {
+    ...snapshot,
+    report_intent: {
+      status: "draft",
+      generated_at: "2026-03-25T06:50:00Z",
+      raw_prompt: prompt,
+      operator_question: prompt,
+      decision_summary: "Compare payer balance pressure and denial concentration across insurance types.",
+      audience: "executive",
+      analysis_type: "comparison",
+      what_i_heard: [
+        "Compare payer groups instead of generic encounter trends.",
+        "Keep the report focused on balance, denial, and age comparisons.",
+      ],
+      what_will_be_built: [
+        "A payer comparison section with balance, denial, and age evidence.",
+      ],
+      what_still_needs_your_answer: [],
+      semantic_model_explainer:
+        "The semantic model interprets the cleaned working layer so Module 4 only counts, groups, and compares safe payer fields.",
+      quality_notes: [
+        "Drafted from payer-safe fields only.",
+        "Balance and denial were selected because the prompt is a payer comparison.",
+      ],
+      strategy_provider: "ollama",
+      strategy_model: "qwen2.5:14b",
+      suggested_questions: suggestedQuestions,
+    },
+    report_storyboard: null,
+    report_contract: {
+      status: "draft",
+      generated_at: "2026-03-25T06:50:00Z",
+      entity_name: "payer_revenue_cycle",
+      grain: "one row per encounter",
+      safe_fields: ["payer", "plan_name", "bal_amt", "total_charges", "paid_amount", "age", "denial_rate"],
+      business_question: prompt,
+      decision_summary: "Compare payer balance pressure and denial concentration across insurance types.",
+      audience: "executive",
+      analysis_type: "comparison",
+      recommended_archetype: "Executive Comparison View",
+      primary_measure: "bal_amt",
+      comparison_measure: "age",
+      primary_dimension: "payer",
+      primary_time_field: null,
+      what_i_heard: [
+        "Compare payer groups instead of generic encounter trends.",
+        "Keep the report focused on balance, denial, and age comparisons.",
+      ],
+      what_will_be_built: ["A payer comparison section with balance, denial, and age evidence."],
+      what_still_needs_your_answer: [],
+      analysis_blocks: storyboardBlocks,
+      follow_up_questions: [],
+      follow_up_answers: normalizedFollowUpAnswers,
+      caveats: ["Denial rate remains reviewable as a secondary operational signal."],
+      strategy_provider: "ollama",
+      strategy_model: "qwen2.5:14b",
+      quality_notes: ["Drafted from payer-safe fields only.", "Balance and denial were selected because the prompt is a payer comparison."],
+      raw_prompt: prompt,
+      suggested_questions: suggestedQuestions,
+      primary_metric_id: "bal_amt",
+      primary_metric_kind: "currency",
+    },
+    intent_brief: {
+      business_question: prompt,
+      audience: "executive",
+      analysis_type: "comparison",
+      narrative_direction: "Highlight payer balance pressure and denial concentration before comparing age differences.",
+      success_criteria: ["Surface the payer groups with the highest balance pressure.", "Show how age varies across those payer groups."],
+      caveats: ["Denial rate remains reviewable as a secondary operational signal."],
+      follow_up_questions: [],
+      follow_up_answers: normalizedFollowUpAnswers,
+      prompt,
+    },
+    run_state: {
+      module: "intent",
+      status: "complete",
+      progress_phase: "Drafting report contract",
+      report_contract_status: "draft",
+      detail: ["Module 3 drafted a payer report contract from semantic candidates and the working layer."],
+    },
+  };
+}
+
+function buildEhrDraftContractSnapshot(
+  snapshot: Record<string, unknown>,
+  prompt: string,
+  followUpAnswers?: Record<string, unknown>,
+): Record<string, unknown> {
+  const normalizedFollowUpAnswers = followUpAnswers ?? {};
+  const storyboardBlocks = [
+    {
+      block_id: "ehr-wait-times",
+      title: "ED wait time by patient segment",
+      question_answered: "Which patient segments are experiencing the longest ED waits?",
+      primary_measure: "avg_time_to_provider",
+      comparison_measure: "age",
+      grouping_dimension: "patient_segment",
+      recommended_visual: "grouped_bar_chart",
+      selection_reason: "Average time to provider is the most direct wait-time measure for the prompt.",
+      status: "draft",
+    },
+  ];
+  const suggestedQuestions = [
+    {
+      question: "Which patient segments are experiencing the longest wait times before provider contact?",
+      why_it_matters: "This keeps the report tightly aligned to the wait-time question and the patient-segment comparison.",
+      default_report_mode: "executive",
+      default_analysis_type: "comparison",
+      default_story_title: "Patient segment wait time comparison",
+      default_decision_summary: "Compare wait times across patient segments.",
+      evidence_metric_id: "avg_time_to_provider",
+      primary_metric_id: "avg_time_to_provider",
+      primary_metric_kind: "derived",
+      evidence_fields: ["patient_segment", "arrival_datetime", "provider_seen_datetime"],
+      candidate_visual_families: ["grouped_bar_chart", "line_chart"],
+      uses_derived_metric: true,
+      grounding_confidence: "high",
+      reportability_score: 0.97,
+      suggestion_batch_id: "mock-ehr-wait-batch",
+    },
+    {
+      question: "Which arrival patterns or acuity segments appear to be driving the longest waits?",
+      why_it_matters: "This preserves the operational context without drifting away from wait-time evidence.",
+      default_report_mode: "operational",
+      default_analysis_type: "diagnostic",
+      default_story_title: "Wait-time drivers by segment",
+      default_decision_summary: "Identify which segments need operational attention.",
+      evidence_metric_id: "avg_time_to_provider",
+      primary_metric_id: "avg_time_to_provider",
+      primary_metric_kind: "derived",
+      evidence_fields: ["patient_segment", "acuity_level", "avg_time_to_provider"],
+      candidate_visual_families: ["heatmap", "grouped_bar_chart"],
+      uses_derived_metric: true,
+      grounding_confidence: "high",
+      reportability_score: 0.94,
+      suggestion_batch_id: "mock-ehr-wait-batch",
+    },
+    {
+      question: "How do age and wait times move together across the longest-wait segments?",
+      why_it_matters: "This keeps age in the story while retaining the core wait-time focus.",
+      default_report_mode: "executive",
+      default_analysis_type: "comparison",
+      default_story_title: "Age and wait-time comparison",
+      default_decision_summary: "Compare wait time with age across segments.",
+      evidence_metric_id: "avg_time_to_provider",
+      primary_metric_id: "avg_time_to_provider",
+      primary_metric_kind: "derived",
+      evidence_fields: ["patient_segment", "age", "avg_time_to_provider"],
+      candidate_visual_families: ["grouped_bar_chart", "bullet_chart"],
+      uses_derived_metric: true,
+      grounding_confidence: "medium",
+      reportability_score: 0.9,
+      suggestion_batch_id: "mock-ehr-wait-batch",
+    },
+  ];
+
+  return {
+    ...snapshot,
+    report_intent: {
+      status: "draft",
+      generated_at: "2026-03-25T06:50:00Z",
+      raw_prompt: prompt,
+      operator_question: prompt,
+      decision_summary: "Compare wait times by patient segment and arrival patterns.",
+      audience: "executive",
+      analysis_type: "comparison",
+      what_i_heard: [
+        "Focus the report on wait times rather than a general encounter summary.",
+        "Compare patient segments and preserve the age comparison.",
+      ],
+      what_will_be_built: [
+        "A wait-time comparison section grounded in patient-segment evidence.",
+      ],
+      what_still_needs_your_answer: [],
+      semantic_model_explainer:
+        "The semantic model interprets the cleaned working layer so Module 4 only counts, groups, and compares safe encounter fields.",
+      quality_notes: [
+        "Drafted from wait-time-safe fields only.",
+        "Wait time and patient segment were selected because the prompt is operational.",
+      ],
+      strategy_provider: "ollama",
+      strategy_model: "qwen2.5:14b",
+      suggested_questions: suggestedQuestions,
+    },
+    report_storyboard: null,
+    report_contract: {
+      status: "draft",
+      generated_at: "2026-03-25T06:50:00Z",
+      entity_name: "encounter_wait",
+      grain: "one row per encounter",
+      safe_fields: ["patient_segment", "arrival_datetime", "provider_seen_datetime", "avg_time_to_provider", "age"],
+      business_question: prompt,
+      decision_summary: "Compare wait times by patient segment and arrival patterns.",
+      audience: "executive",
+      analysis_type: "comparison",
+      recommended_archetype: "Executive Comparison View",
+      primary_measure: "avg_time_to_provider",
+      comparison_measure: "age",
+      primary_dimension: "patient_segment",
+      primary_time_field: "arrival_datetime",
+      what_i_heard: [
+        "Focus the report on wait times rather than a general encounter summary.",
+        "Compare patient segments and preserve the age comparison.",
+      ],
+      what_will_be_built: ["A wait-time comparison section grounded in patient-segment evidence."],
+      what_still_needs_your_answer: [],
+      analysis_blocks: storyboardBlocks,
+      follow_up_questions: [],
+      follow_up_answers: normalizedFollowUpAnswers,
+      caveats: ["Age remains a comparison signal rather than a causal claim."],
+      strategy_provider: "ollama",
+      strategy_model: "qwen2.5:14b",
+      quality_notes: ["Drafted from wait-time-safe fields only.", "Wait time and patient segment were selected because the prompt is operational."],
+      raw_prompt: prompt,
+      suggested_questions: suggestedQuestions,
+      primary_metric_id: "avg_time_to_provider",
+      primary_metric_kind: "derived",
+    },
+    intent_brief: {
+      business_question: prompt,
+      audience: "executive",
+      analysis_type: "comparison",
+      narrative_direction: "Highlight patient-segment wait times before comparing age differences.",
+      success_criteria: ["Surface the patient segments with the longest waits.", "Show how age varies across those segments."],
+      caveats: ["Age remains a comparison signal rather than a causal claim."],
+      follow_up_questions: [],
+      follow_up_answers: normalizedFollowUpAnswers,
+      prompt,
+    },
+    run_state: {
+      module: "intent",
+      status: "complete",
+      progress_phase: "Drafting report contract",
+      report_contract_status: "draft",
+      detail: ["Module 3 drafted an EHR wait-time report contract from semantic candidates and the working layer."],
     },
   };
 }

@@ -1,209 +1,245 @@
-# AI-First Report Builder MVP
+# AI Report Builder
 
-Structured-first, unstructured-assisted AI reporting platform built as a local-first web app.
+Guided, AI-powered reporting workflow that turns messy spreadsheet exports into deterministic, decision-ready reports with visible methodology.
 
-## Current scope
+![Hero screenshot](docs/screenshots/04-visual-report-or-dashboard.png)
 
-This repo now implements the approved foundation plus the first real report flow:
+## What this product does
 
-- target architecture and folder structure
-- shared engine contracts and JSON schemas
-- report template and visual-lint definitions
-- golden dataset pack and eval strategy docs
-- guided workflow: `upload -> profile -> repair proposal -> working layer -> report contract -> report -> refine -> export`
-- one-click Windows launcher with preflight checks and startup logs
-- report refinement, HTML export, PDF export, and fixture-pack evaluation
+AI Report Builder is a local-first web app for a common operational workflow:
 
-## Repo layout
+1. load a CSV or XLSX export
+2. inspect and repair the data safely
+3. build a semantic understanding of the dataset
+4. capture the reporting outcome in plain English
+5. generate a polished report with deterministic metrics, visuals, and export-ready output
 
-- `frontend/`: Next.js guided workflow UI and Playwright smoke coverage
-- `backend/`: FastAPI services, contract models, persistence, and tests
-- `packages/contracts/`: exported JSON Schemas and generated TypeScript types
-- `fixtures/golden-datasets/`: seeded datasets and manifests used for evals and tests
-- `docs/`: architecture, contracts, template, QC, eval, and positioning docs
-- `scripts/`: bootstrap, launcher, dev, and verification scripts
-- `ai report builder files/`: original briefing packet preserved as source-of-truth input
+The product is intentionally guided. It is not a blank-canvas BI tool and it does not let an LLM invent numbers.
 
-## Local setup
+## The problem it solves
 
-Preferred launch path on Windows:
+Spreadsheet-shaped analysis work is usually fragmented across data cleanup, ad hoc BI work, manual chart selection, and slide rewriting. That costs time and makes trust harder:
 
-1. Double-click `Run Me.bat`
-2. Choose a launcher preset:
-   - `Recommended quality/cost`
-   - `Lower cost`
-   - `Local Ollama`
-   - `Advanced`
-3. Wait for the launcher to finish preflight and start the app
-4. Open the app in the browser window the launcher opens, or use the printed frontend URL
+- messy files hide schema and quality issues
+- teams repeat the same repair and reporting steps every time a new export arrives
+- AI summaries often lose the link to real computed values
+- general-purpose BI tools ask users to build the report instead of describing the answer they need
 
-The launcher now applies one run-scoped AI selection across Modules 2, 3, and 4. It does not rewrite your saved Windows environment during a normal launch.
-It also prepares the local Ollama backup path on every launch. The app is not considered ready until `phi4:14b` is installed, reachable, and smoke-tested for Modules 2, 3, and 4.
+This repo demonstrates a tighter path from upload to trustworthy report.
 
-The launcher is Windows-first and does the following for you:
+## Who it is for
 
-- prompts for a simple preset first, with optional advanced per-module overrides
-- shows a benchmark-based OpenAI cost note before startup for the OpenAI-backed presets
-- makes Module 4 OpenAI by default in the recommended preset
-- verifies the mandatory Ollama backup path and offers `ollama pull phi4:14b` when the model is missing
-- resolves desired OpenAI models to the effective compatible model before startup and logs any downgrade explicitly
-- resolves the repo root and creates timestamped startup logs
-- verifies `python` and `npm.cmd`
-- auto-runs bootstrap if the venv, node modules, Playwright CLI, or generated contracts are missing
-- runs quick backend import and contract-pipeline sanity checks
-- reuses an already compatible backend when it finds one on the supported local ports
-- restarts the frontend so its API base always matches the selected backend
-- falls back from the windowed launch path to direct background startup if the child launch windows exit immediately
-- falls back to alternate local ports when `8000` or `3000` are occupied by unrelated processes
-- uses JSON-safe PowerShell probes so the old `Script Execution Risk` prompt does not appear
-- writes launcher and per-service logs under `data/logs/launcher/<timestamp>/`
-- refuses to open the browser only if the app still fails health checks after startup
+- product managers and operators who need a fast answer from a spreadsheet export
+- analysts who want a cleaner first pass before deeper analysis
+- engineering and data leaders evaluating guided analytics workflows
+- recruiters and hiring managers reviewing product, data, and technical execution depth
 
-Manual fallback:
+## Why it stands out
 
-1. Run `powershell -ExecutionPolicy Bypass -File scripts/bootstrap.ps1`
-2. Launch with `powershell -ExecutionPolicy Bypass -File scripts/run-me.ps1`
-3. Or start services with `powershell -ExecutionPolicy Bypass -File scripts/start-dev.ps1`
+- Outcome-first workflow: users describe the report they need instead of manually building charts.
+- Deterministic analytics boundary: AI helps with inference, planning, and narrative, but not numeric truth.
+- Reviewable repairs: raw data stays separate from the cleaned working layer.
+- Renderer-owned output: the report is structured, exportable, and presentation-ready by default.
+- Trust visibility: methodology, runtime, caveats, and evidence stay attached to the report.
 
-## Module 2 LLM setup
+## 60-second demo path
 
-Module 2 defaults to `OpenAI` as the live repair strategist provider.
+1. Launch the app with `Run Me.bat` or `scripts/run-me.ps1`.
+2. Load `sample datasets/healthcare_showcase_1000.xlsx`.
+3. Approve the recommended repairs in Module 2.
+4. In Module 3, keep the payer question: `Which payer-plan combinations are driving the largest balance and denial burden?`
+5. Generate the report in Module 4.
+6. Open Trust to show the deterministic boundary and active local models.
+7. Export HTML or PDF.
 
-Recommended one-time setup:
+Alternative EHR demo:
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\setup-openai.ps1
+- dataset: `sample datasets/clinical_encounter_demo_500.xlsx`
+- question: `Which patient segments are experiencing the longest ED waits?`
+
+## Workflow at a glance
+
+| Step | What the user sees | Screenshot |
+| --- | --- | --- |
+| Upload | guided entry point for loading a structured dataset | ![Upload step](docs/screenshots/01-home-or-upload.png) |
+| Profile / fix | profiling, repair recommendations, and working-layer readiness | ![Profile and fix](docs/screenshots/02-data-profile-or-schema.png) |
+| KPI and insight surface | computed metrics and narrative tied to the selected question | ![KPI and insights](docs/screenshots/03-kpi-and-insights.png) |
+| Report review | renderer-owned report with export controls and trust rail | ![Report view](docs/screenshots/04-visual-report-or-dashboard.png) |
+| Export | output ready for handoff or sharing | ![Export view](docs/screenshots/05-export-or-output-view.png) |
+
+## Core workflows
+
+### 1. Guided data intake
+
+- upload or load a structured workbook
+- inspect field roles, null burden, and likely grain
+- keep the raw input intact
+
+### 2. Safe repair planning
+
+- propose repairs with rationale
+- separate apply-now actions from review-required decisions
+- build a cleaned working layer without mutating the original file
+
+### 3. Outcome capture and report planning
+
+- infer candidate reporting questions from the dataset
+- translate a business question into a structured report contract
+- keep the reporting plan constrained by the semantic model
+
+### 4. Deterministic report generation
+
+- compute metrics, groupings, and visuals deterministically
+- generate narrative and section framing with AI assistance
+- render export-ready HTML and PDF outputs
+
+### 5. Trust and methodology
+
+- show formulas, caveats, and runtime/provider metadata
+- keep evidence and report outputs attached to the same session
+
+## Architecture and data flow
+
+```text
+dataset upload
+  -> profiling and repair planning
+  -> cleaned working layer
+  -> semantic model
+  -> report contract drafting
+  -> deterministic metric computation
+  -> report rendering
+  -> trust / methodology / export
 ```
 
-The setup script prompts locally for your API key, validates the strategist before saving anything, and then writes the working provider settings to your Windows User environment.
-If the requested OpenAI model is not accessible to the current project, the setup script saves the resolved compatible model instead of persisting a broken default.
+Repo layout:
 
-Manual shell-only setup still works:
+- `frontend/` - Next.js guided workflow UI and Playwright coverage
+- `backend/` - FastAPI services, contracts, persistence, and tests
+- `packages/contracts/` - shared JSON schemas and generated TypeScript types
+- `fixtures/` - acceptance scenarios and deterministic test fixtures
+- `sample datasets/` - public-safe demo datasets for the main portfolio flow
+- `docs/` - architecture, case study, demo script, and portfolio-facing materials
 
-```powershell
-$env:OPENAI_API_KEY = "YOUR_REAL_API_KEY"
-```
+## AI capabilities
 
-Optional overrides:
+AI is real and central here, but it is deliberately bounded.
 
-```powershell
-$env:MODULE2_LLM_PROVIDER = "openai"
-$env:OPENAI_MODEL = "gpt-5.4-mini"
-```
+AI is used for:
 
-If `MODULE2_LLM_PROVIDER` is not set, the launcher and backend default to `openai`.
-If `OPENAI_MODEL` is not set, the strategist targets `gpt-5.4-mini` and then auto-downgrades to `gpt-5.1` when the current OpenAI project cannot access the requested model.
-The launcher presets expose only `gpt-5.4` and `gpt-5.4-mini` on the OpenAI side, but they now resolve to the effective compatible model before startup.
-If the key is missing during launcher startup, the runtime uses the mandatory Ollama backup path when it is ready; the workflow blocks only when neither OpenAI nor the local backup path is usable.
-If a selected OpenAI model is unavailable, the runtime tries a compatible OpenAI fallback first and then the local Ollama backup path. If Module 2 is pinned to Ollama but the configured local model is unavailable, the launcher and backend still fall back to OpenAI automatically when `OPENAI_API_KEY` is configured. Desired versus effective provider/model are shown later in Trust.
+- suggesting repair strategies and deciding what needs review
+- drafting the report contract from the user's question and the semantic model
+- generating narrative wording and reviewer-style polishing for the rendered report
 
-Preflight the live strategist before launch:
+AI is not used for:
 
-```powershell
-. .\scripts\module2-llm-preflight.ps1
-Invoke-Module2LlmPreflight -RepoRoot (Get-Location).Path
-```
+- inventing metrics or chart payloads
+- silently rewriting the raw data
+- bypassing formulas, caveats, or trust metadata
 
-Ollama remains supported as a secondary path:
+The current local-first demo preset is:
 
-```powershell
-$env:MODULE2_LLM_PROVIDER = "ollama"
-$env:OLLAMA_BASE_URL = "http://127.0.0.1:11434"
-$env:OLLAMA_MODEL = "phi4:14b"
-```
+- Module 2: `qwen2.5:14b`
+- Module 3: `qwen2.5:14b`
+- Module 4: `qwen2.5:32b`
 
-The current local fallback benchmark baseline is `phi4:14b`. Re-run the workbook benchmark before changing it:
+## Tech stack
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\benchmark-module2-ollama.ps1
-```
+- Frontend: Next.js, TypeScript, React, Playwright
+- Backend: FastAPI, Pydantic, Python, httpx
+- Contracts: JSON Schema plus generated TypeScript types
+- Storage: local filesystem, SQLite, DuckDB
+- Models: OpenAI or Ollama-backed local models, with launcher-controlled provider selection
+- Charts and output: renderer-owned report views with HTML and PDF export
 
-Prepare or re-verify the mandatory local backup path directly:
+## Run locally
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\setup-ollama-backup.ps1
-```
+### Windows-first launcher
 
-## Module 3 LLM setup
-
-Module 3 now uses a separate report-contract planner path. In the launcher, the recommended preset uses `OpenAI / gpt-5.4-mini`. Direct shell-only runs now default to OpenAI and resolve to a compatible model when the requested one is not available.
-
-Default local baseline:
+Preferred path:
 
 ```powershell
-$env:MODULE3_LLM_PROVIDER = "ollama"
-$env:MODULE3_OLLAMA_BASE_URL = "http://127.0.0.1:11434"
-$env:MODULE3_OLLAMA_MODEL = "phi4:14b"
-$env:MODULE3_LLM_TIMEOUT_SECONDS = "180"
+Run Me.bat
 ```
 
-The current local benchmark winner for Module 3 is still `phi4:14b`. It matched the stronger challengers on the real SQL-style healthcare workbook after the deterministic planner fixes, but did so much faster. Re-run the Module 3 benchmark before changing it:
+Or:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\scripts\benchmark-module3-ollama.ps1
+powershell -ExecutionPolicy Bypass -File .\scripts\run-me.ps1
 ```
 
-## Launcher presets
+The launcher handles:
 
-Current launcher presets:
+- dependency/bootstrap checks
+- backend and frontend startup
+- OpenAI vs local Ollama preset selection
+- local model preflight for the demo presets
 
-- `Recommended quality/cost`
-  - Module 2: `OpenAI / gpt-5.4-mini`
-  - Module 3: `OpenAI / gpt-5.4-mini`
-  - Module 4: `OpenAI / gpt-5.4`
-- `Lower cost`
-  - Module 2: `OpenAI / gpt-5.4-mini`
-  - Module 3: `OpenAI / gpt-5.4-mini`
-  - Module 4: `OpenAI / gpt-5.4-mini`
-- `Local Ollama`
-  - Module 2: `Ollama / phi4:14b`
-  - Module 3: `Ollama / phi4:14b`
-  - Module 4: `Ollama / phi4:14b`
-- `Advanced`
-  - Per-module provider/model overrides for the current run only
+### Manual setup
 
-The launcher benchmark note is based on `C:\Users\Owner\Downloads\clinical_ed_surgery_dataset_1000.xlsx`:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap.ps1
+```
 
-- recommended preset: about `$0.018` without one Module 4 revision or about `$0.029` with one revision for the ED wait-time flow
-- recommended preset: about `$0.028` without one Module 4 revision or about `$0.049` with one revision for the compound executive flow
-- lower-cost preset: about `$0.014` and `$0.021` respectively with one Module 4 revision
+Backend and frontend:
 
-Actual usage and estimated OpenAI spend are shown later in Module 4 Trust when the provider returns usage metadata.
-Trust also shows desired versus effective provider/model by module, plus any downgrade or fallback reason.
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\start-dev.ps1
+```
 
-## How to test
+Common validation commands:
 
-Fastest happy path:
+```powershell
+npm.cmd run contracts:generate
+backend\.venv\Scripts\python.exe -m pytest backend\tests -q
+npm.cmd --prefix frontend run lint
+npm.cmd --prefix frontend run typecheck
+npm.cmd --prefix frontend run build
+powershell -ExecutionPolicy Bypass -File .\scripts\run-tests.ps1
+```
 
-1. Use the `messy operations` demo card on the upload step
-2. Approve the recommended repairs
-3. Build the report contract
-4. Confirm the drafted report contract
-5. Generate the report
-6. Refine the summary or full report if needed
-7. Export HTML or PDF from the same renderer-owned surface
-8. Run the fixture eval suite from the report step when you want a trust/runtime check
+Demo signoff:
 
-The report surface renders:
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\run-demo-signoff.ps1
+```
 
-- KPI cards
-- a primary ECharts visual
-- narrative summary and caveats
-- report-first narrative with evidence behind drilldown
-- methodology, QC, provider/runtime metadata, and formula drilldown inside Trust
+## Demo data
 
-## Verification
+This repo ships with public-safe healthcare demo workbooks:
 
-- Backend tests: `backend\\.venv\\Scripts\\python.exe -m pytest backend/tests -q`
-- Shared contracts: `npm.cmd run contracts:generate`
-- Frontend lint/typecheck/build: `npm.cmd --prefix frontend run lint`, `npm.cmd --prefix frontend run typecheck`, `npm.cmd --prefix frontend run build`
-- Full local verification: `powershell -ExecutionPolicy Bypass -File scripts/run-tests.ps1`
+- `sample datasets/healthcare_showcase_1000.xlsx`
+  - best for the payer balance and denial story
+- `sample datasets/clinical_encounter_demo_500.xlsx`
+  - best for the ED wait-time story
 
-`Run Me.bat` is intentionally lighter than `scripts/run-tests.ps1`; it is for launch and user testing, not full QC.
+Recommended questions:
 
-## Key product rules
+- `Which payer-plan combinations are driving the largest balance and denial burden?`
+- `Which patient segments are experiencing the longest ED waits?`
 
-- AI may infer, plan, and narrate, but deterministic code owns numerical truth.
-- Raw data is immutable; cleaned outputs and transformation logs are separate and inspectable.
-- The UI is guided and outcome-first, not a blank-canvas BI builder.
-- Methodology and caveats stay visible throughout the flow.
+The healthcare showcase notes are documented in [sample datasets/healthcare_showcase_1000.notes.md](sample%20datasets/healthcare_showcase_1000.notes.md).
+
+## Product decisions and tradeoffs
+
+- Guided flow over blank canvas: faster to a report, narrower than a BI workbench.
+- Deterministic metrics over model-generated analytics: higher trust, less open-ended flexibility.
+- Local-first runtime and file storage: easier demoability and auditability, less collaboration depth.
+- Fixed report templates over arbitrary chart authoring: better presentation quality, smaller output surface.
+
+## Roadmap
+
+- broader demo datasets beyond healthcare
+- richer follow-up and refinement flows
+- stronger multi-table semantic modeling
+- deeper evaluation harnesses for prompt and report quality
+- packaging improvements for non-Windows local setup
+
+## Supporting docs
+
+- [Case study](docs/CASE-STUDY.md)
+- [60-second demo script](docs/DEMO-SCRIPT.md)
+- [Resume and interview bullets](docs/RESUME-BULLETS.md)
+- [Architecture overview](docs/ARCHITECTURE_OVERVIEW.md)
+- [Engine contracts](docs/ENGINE_CONTRACTS.md)
+- [Publish steps](docs/publish-steps.md)
+- [Publish steps](docs/publish-steps.md)

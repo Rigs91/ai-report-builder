@@ -84,6 +84,7 @@ export type RequiresRegeneration1 = boolean;
 export type Choices = ReportFollowUpEditChoice[];
 export type Provider = string | null;
 export type Model = string | null;
+export type ProviderNote = string | null;
 export type InputTokens = number | null;
 export type OutputTokens = number | null;
 export type TotalTokens = number | null;
@@ -119,6 +120,7 @@ export interface ReportFollowUpTurn {
   edit_proposal?: ReportFollowUpEditProposal | null;
   provider?: Provider;
   model?: Model;
+  provider_note?: ProviderNote;
   input_tokens?: InputTokens;
   output_tokens?: OutputTokens;
   total_tokens?: TotalTokens;
