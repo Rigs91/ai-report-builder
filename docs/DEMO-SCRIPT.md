@@ -12,7 +12,7 @@ Show how the product moves from messy spreadsheet data to a decision-ready repor
 
 `0:10 - 0:20`
 
-"I am loading the healthcare showcase workbook. The app profiles the file first, then proposes safe repairs instead of silently cleaning the data."
+"I am starting from the Payer balance and denial demo shortcut in Module 1. The app profiles the workbook first, then proposes safe repairs instead of silently cleaning the data."
 
 `0:20 - 0:30`
 
@@ -34,6 +34,7 @@ Show how the product moves from messy spreadsheet data to a decision-ready repor
 
 - `sample datasets/healthcare_showcase_1000.xlsx` for the payor demo
 - `sample datasets/clinical_encounter_demo_500.xlsx` for the EHR wait-time demo
+- Module 1 also exposes these as `Payer balance and denial demo` and `ED waits by patient segment demo`.
 
 ## Presenter notes
 

@@ -396,8 +396,36 @@ function semanticPackName(snapshot: SessionSnapshot | null): string | null {
   return snapshot?.session.semantic_pack_name ?? snapshot?.semantic_pack?.workbook_name ?? null;
 }
 
+function semanticPackAttachedIssue(snapshot: SessionSnapshot): ModuleIssue {
+  const workbookName = semanticPackName(snapshot) ?? "Semantic workbook";
+  return {
+    scope: "upload",
+    kind: "semantic_pack_attached",
+    message: `${workbookName} was attached as metadata, not profiled as the source dataset.`,
+    retry_label: "Choose dataset",
+    retry_hint: "Load or upload the source dataset next. The semantic workbook will stay attached to ground business labels, governed KPIs, and report interpretation.",
+    details: [
+      "Raw dataset is still empty for this session.",
+      "Semantic workbooks are sidecars and should not replace the dataset upload.",
+    ],
+  };
+}
+
+function uploadFailedIssue(message: string): ModuleIssue {
+  return {
+    scope: "upload",
+    kind: "upload_failed",
+    message: "Upload could not be completed.",
+    retry_label: "Choose another file",
+    retry_hint: message,
+    details: ["Supported source datasets are CSV and XLSX workbooks."],
+  };
+}
+
 function defaultPromptForDemo(datasetId: string): string {
   const promptMap: Record<string, string> = {
+    hc_showcase_payer_balance_denial: "Which payer-plan combinations are driving the largest balance and denial burden?",
+    hc_upload_wait_by_patient_segment: "Which patient segments are experiencing the longest ED waits?",
     messy_operations: "How is open incident count trending this week, where is SLA breach risk highest, and which queue needs the most attention?",
     finance_variance: "Summarize actual spend versus budget and forecast for an executive review.",
     clean_sales: "Summarize the strongest regions and the current sales trend for leadership.",
@@ -1373,6 +1401,7 @@ export function ReportBuilderShell() {
       const mergedUpload = mergeSnapshots(uploaded, effectiveSnapshot);
 
       if (uploaded.session.stage === "semantic_pack_uploaded") {
+        const issue = semanticPackAttachedIssue(mergedUpload);
         startTransition(() => {
           setSnapshot(mergedUpload);
           setIntentBrief(mergedUpload.intent_brief ?? null);
@@ -1381,9 +1410,9 @@ export function ReportBuilderShell() {
           setRepairDecisions(repairDecisionDefaults(mergedUpload));
           setWorkingLayerPreview(mergedUpload.working_layer_preview ?? null);
           setHoldRepairFocus(false);
-          setModuleIssue(null);
+          setModuleIssue(issue);
           if (manualFocusVersion.current === focusVersion) {
-            setFocusedStep(focusTargetForSemanticPack(mergedUpload));
+            setFocusedStep("upload");
           }
           setError(null);
         });
@@ -1484,7 +1513,10 @@ export function ReportBuilderShell() {
       }
     } catch (caught) {
       const message = caught instanceof Error ? caught.message : "Upload could not be completed.";
+      const issue = uploadFailedIssue(message);
       startTransition(() => {
+        setModuleIssue(issue);
+        setFocusedStep("upload");
         setError(message);
       });
     } finally {

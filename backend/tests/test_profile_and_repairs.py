@@ -22,7 +22,7 @@ from app.models.contracts import (
     RepairAction,
     RepairActionDecision,
 )
-from app.services import profiling, provider_runtime, repair, semantic, showcase_dataset
+from app.services import demo_datasets, profiling, provider_runtime, repair, semantic, showcase_dataset
 from app.services import repair_strategist as repair_strategist_service
 from app.services import report_contract_planner as report_contract_planner_service
 from app.services.repair_strategist import (
@@ -1995,6 +1995,14 @@ function Install-OllamaModel {
   throw "Install-OllamaModel should not be called when phi4:14b is already installed."
 }
 . .\scripts\launcher-ai-selection.ps1
+function Test-LauncherOllamaRuntimeReady {
+  param([string]$ModuleKey, [string]$BaseUrl, [string]$ModelName)
+  return [pscustomobject]@{
+    available = $true
+    message = $null
+    retry_hint = $null
+  }
+}
 $selection = [pscustomobject]@{
   module2 = [pscustomobject]@{ provider = "ollama"; model = "phi4:14b" }
   module3 = [pscustomobject]@{ provider = "openai"; model = "gpt-5.4-mini" }
@@ -2062,6 +2070,14 @@ function Install-OllamaModel {
   throw "Install-OllamaModel should not be called when phi4:14b is already installed."
 }
 . .\scripts\launcher-ai-selection.ps1
+function Test-LauncherOllamaRuntimeReady {
+  param([string]$ModuleKey, [string]$BaseUrl, [string]$ModelName)
+  return [pscustomobject]@{
+    available = $true
+    message = $null
+    retry_hint = $null
+  }
+}
 $selection = [pscustomobject]@{
   module2 = [pscustomobject]@{ provider = "ollama"; model = "phi4:14b" }
   module3 = [pscustomobject]@{ provider = "ollama"; model = "phi4:14b" }
@@ -3956,6 +3972,24 @@ def test_healthcare_showcase_generator_is_deterministic_and_matches_checked_in_c
     assert_frame_equal(csv_snapshot, generated_csv, check_dtype=False)
 
 
+def test_public_sample_demo_catalog_prioritizes_portfolio_workbooks() -> None:
+    settings = get_settings()
+    demos = demo_datasets.list_demo_datasets(settings)
+    demo_ids = [item.dataset_id for item in demos]
+
+    assert demo_ids[:2] == ["hc_showcase_payer_balance_denial", "hc_upload_wait_by_patient_segment"]
+    assert demo_datasets.preferred_domain_for_demo("hc_showcase_payer_balance_denial") == "healthcare"
+    assert demo_datasets.preferred_domain_for_demo("hc_upload_wait_by_patient_segment") == "healthcare"
+
+    payer_demo, payer_path = demo_datasets.resolve_demo_dataset(settings, "hc_showcase_payer_balance_denial")
+    wait_demo, wait_path = demo_datasets.resolve_demo_dataset(settings, "hc_upload_wait_by_patient_segment")
+
+    assert payer_demo.primary_file == "healthcare_showcase_1000.xlsx"
+    assert wait_demo.primary_file == "clinical_encounter_demo_500.xlsx"
+    assert payer_path == sample_dataset_path("healthcare_showcase_1000.xlsx")
+    assert wait_path == sample_dataset_path("clinical_encounter_demo_500.xlsx")
+
+
 def test_healthcare_showcase_workbook_profiles_as_healthcare_encounter_with_required_metrics() -> None:
     loaded = profiling.load_dataset(sample_dataset_path("healthcare_showcase_1000.xlsx"))
     profile = profiling.build_profile("showcase-healthcare-session", loaded)
@@ -3992,6 +4026,18 @@ def test_healthcare_showcase_workbook_profiles_as_healthcare_encounter_with_requ
         "avg_time_to_triage",
         "left_without_being_seen_rate",
     }
+
+
+def test_clinical_encounter_demo_profiles_as_healthcare_wait_time_dataset() -> None:
+    loaded = profiling.load_dataset(sample_dataset_path("clinical_encounter_demo_500.xlsx"), preferred_domain="healthcare")
+    profile = profiling.build_profile("clinical-encounter-demo-session", loaded, preferred_domain="healthcare")
+    semantic_model = semantic.build_semantic_model(profile, loaded.dataframe)
+
+    assert loaded.dataframe.height == 500
+    assert profile.resolved_domain == "healthcare"
+    assert semantic_model.entity_name == "healthcare_encounter"
+    assert "avg_time_to_provider" in {metric.metric_id for metric in semantic_model.derived_metrics}
+    assert {"arrival_datetime", "provider_seen_datetime"} <= {field.name for field in semantic_model.time_fields}
 
 
 def test_healthcare_showcase_planted_story_metrics_surface_as_expected() -> None:

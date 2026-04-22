@@ -481,8 +481,32 @@ def test_semantic_pack_upload_endpoint_attaches_sidecar_and_rebuilds_profile(mon
     assert payload["methodology"]["semantic_pack_summary"]
     assert payload["methodology"]["semantic_pack_validation_summary"]
 
+
+def test_dataset_upload_endpoint_routes_semantic_pack_as_sidecar(tmp_path) -> None:
+    workbook_path = tmp_path / "enterprise_semantic_pack.xlsx"
+    _build_semantic_pack_workbook(workbook_path)
+
+    with TestClient(app) as client:
+        session_response = client.post("/api/sessions")
+        session_response.raise_for_status()
+        session_id = session_response.json()["session"]["session_id"]
+
+        with workbook_path.open("rb") as workbook_handle:
+            upload_response = client.post(
+                f"/api/sessions/{session_id}/upload",
+                files={"file": (workbook_path.name, workbook_handle, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+        upload_response.raise_for_status()
+
+    payload = upload_response.json()
+    assert payload["session"]["stage"] == "semantic_pack_uploaded"
+    assert payload["session"]["raw_upload_available"] is False
+    assert payload["session"]["semantic_pack_available"] is True
+    assert payload["semantic_pack"]["workbook_name"].endswith(workbook_path.name)
+    assert payload["profile"] is None
+
     store = SessionStore(get_settings())
-    semantic_model = store.get_or_build_semantic_model(session_id)
-    assert semantic_model.semantic_pack_applied is True
-    assert semantic_model.semantic_pack_name is not None
-    assert semantic_model.semantic_pack_name.endswith(workbook_path.name)
+    row = store.get_row(session_id)
+    assert row["raw_upload_path"] is None
+    assert row["semantic_pack_json"]
+    assert row["semantic_pack_name"].endswith(workbook_path.name)

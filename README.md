@@ -45,7 +45,7 @@ This repo demonstrates a tighter path from upload to trustworthy report.
 ## 60-second demo path
 
 1. Launch the app with `Run Me.bat` or `scripts/run-me.ps1`.
-2. Load `sample datasets/healthcare_showcase_1000.xlsx`.
+2. In Module 1, click `Payer balance and denial demo` or load `sample datasets/healthcare_showcase_1000.xlsx`.
 3. Approve the recommended repairs in Module 2.
 4. In Module 3, keep the payer question: `Which payer-plan combinations are driving the largest balance and denial burden?`
 5. Generate the report in Module 4.
@@ -54,6 +54,7 @@ This repo demonstrates a tighter path from upload to trustworthy report.
 
 Alternative EHR demo:
 
+- Module 1 shortcut: `ED waits by patient segment demo`
 - dataset: `sample datasets/clinical_encounter_demo_500.xlsx`
 - question: `Which patient segments are experiencing the longest ED waits?`
 
@@ -211,6 +212,8 @@ This repo ships with public-safe healthcare demo workbooks:
   - best for the payer balance and denial story
 - `sample datasets/clinical_encounter_demo_500.xlsx`
   - best for the ED wait-time story
+
+Both are also available as first-class Module 1 demo shortcuts so the portfolio flow can start without browsing the filesystem.
 
 Recommended questions:
 

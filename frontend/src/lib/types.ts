@@ -50,6 +50,8 @@ export type ReportMode = "executive" | "operational" | "analyst";
 export type AppViewMode = "classic" | "guided";
 export type ModuleIssueKind =
   | "profile_failed"
+  | "upload_failed"
+  | "semantic_pack_attached"
   | "strategist_unavailable"
   | "repair_approval_failed"
   | "partial_proof"

@@ -104,7 +104,7 @@ def run_fixture_eval_suite(settings: AppSettings, dataset_ids: list[str] | None 
     requested_ids = {item.strip() for item in (dataset_ids or []) if item and item.strip()}
     datasets = [
         dataset
-        for dataset in demo_datasets.list_demo_datasets(settings)
+        for dataset in demo_datasets.list_fixture_demo_datasets(settings)
         if not requested_ids or dataset.dataset_id in requested_ids
     ]
     for dataset in datasets:
@@ -155,7 +155,7 @@ def run_fixture_eval_suite(settings: AppSettings, dataset_ids: list[str] | None 
                 semantic_model=semantic_model,
                 repair_result=repair_result,
             )
-            planner = report_contract_planner.create_report_contract_planner_provider()
+            planner = report_contract_planner.FixtureReportContractPlanner()
             draft = planner.draft_report_contract(planner_request)
             report_contract = report_contract_planner.build_report_contract(request=planner_request, draft=draft)
             report_contract = report_contract_planner.validate_confirmed_report_contract(

@@ -1444,9 +1444,10 @@ class SessionStore:
     def load_demo_dataset(self, session_id: str, dataset_id: str) -> SessionSnapshot:
         demo_info, source_path = demo_datasets.resolve_demo_dataset(self.settings, dataset_id)
         file_name, saved_path = storage.copy_upload_from_path(self.settings, session_id, source_path)
+        preferred_domain = demo_datasets.preferred_domain_for_demo(dataset_id)
         ingestion_preview = profiling.inspect_upload(
             saved_path,
-            preferred_domain="healthcare" if "healthcare" in dataset_id else "auto",
+            preferred_domain=preferred_domain,
         )
         self._hydrate_upload(
             session_id,
@@ -1455,7 +1456,6 @@ class SessionStore:
             dataset_name=demo_info.title,
             ingestion_preview=ingestion_preview,
         )
-        preferred_domain = "healthcare" if "healthcare" in dataset_id else "auto"
         self.update_fields(
             session_id,
             preferred_domain=preferred_domain,

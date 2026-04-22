@@ -883,8 +883,8 @@ test("profile module supports focused page navigation and evidence inspection", 
   await gotoClassicHome(page);
 
   await openReferenceDatasetDisclosure(page);
-  await expect(page.getByRole("button", { name: /Healthcare \(Recommended\)/i })).toBeVisible();
-  await expect(page.getByRole("button", { name: /Auto-detect/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Auto-detect \(Recommended\)/i })).toBeVisible();
+  await expect(page.locator("button").filter({ hasText: "Healthcare" }).filter({ hasText: "Demo-optimized lens" })).toBeVisible();
   await expect(page.getByRole("button", { name: /Finance/i })).toHaveCount(0);
 
   await loadDemoDatasetAndReachRepair(page, "messy_operations");
@@ -905,6 +905,74 @@ test("profile module supports focused page navigation and evidence inspection", 
   await page.getByTestId("profile-page-handoff").click();
   await expect(page.getByTestId("repair-handoff-title")).toBeVisible();
   await expect(page.getByTestId("continue-to-repair-inline")).toBeEnabled();
+  expect(hydrationErrors).toEqual([]);
+});
+
+test("guided module 1 prioritizes portfolio demos and summarizes profile outcome", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  let currentSnapshot: Record<string, unknown> = structuredClone(snapshots.upload);
+  const hydrationErrors = captureHydrationConsoleErrors(page);
+
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onCreateSession: () => currentSnapshot,
+    onFetchSession: () => currentSnapshot,
+    onUpload: () => currentSnapshot,
+    onProfileSuccess: () => {
+      currentSnapshot = structuredClone(snapshots.profile);
+      return currentSnapshot;
+    },
+    onRepairPlanSuccess: () => {
+      currentSnapshot = structuredClone(snapshots.repairPlan);
+      return currentSnapshot;
+    },
+    onLoadDemo: () => {
+      currentSnapshot = structuredClone(snapshots.profile);
+      return currentSnapshot;
+    },
+    demoDatasets: [
+      {
+        dataset_id: "hc_showcase_payer_balance_denial",
+        title: "Payer balance and denial demo",
+        description: "Healthcare showcase workbook optimized for payer-plan balance, denial burden, and revenue-cycle reporting.",
+        acceptable_report_archetypes: ["Executive Summary", "Comparison Report", "Diagnostic / Outlier Report"],
+        primary_file: "healthcare_showcase_1000.xlsx",
+      },
+      {
+        dataset_id: "hc_upload_wait_by_patient_segment",
+        title: "ED waits by patient segment demo",
+        description: "Clinical encounter workbook optimized for ED wait-time, patient segment, and throughput reporting.",
+        acceptable_report_archetypes: ["Operational Monitoring View", "Comparison Report", "Trend Analysis"],
+        primary_file: "clinical_encounter_demo_500.xlsx",
+      },
+      {
+        dataset_id: "messy_operations",
+        title: "Messy operations",
+        description: "Legacy fixture dataset.",
+        acceptable_report_archetypes: ["Operational Monitoring View"],
+        primary_file: "data.csv",
+      },
+    ],
+  });
+
+  await page.goto("/?view=guided&step=upload");
+  await expect(page.getByTestId("guided-upload-step")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("button", { name: /Auto-detect \(Recommended\)/i })).toBeVisible();
+  await expect(page.locator("button").filter({ hasText: "Healthcare" }).filter({ hasText: "Demo-optimized lens" })).toBeVisible();
+
+  const demoButtons = page.locator('[data-testid^="guided-load-demo-"]');
+  await expect(demoButtons.first()).toContainText("Payer balance and denial demo");
+  await expect(demoButtons.nth(1)).toContainText("ED waits by patient segment demo");
+  await expect(page.getByTestId("guided-load-demo-hc_showcase_payer_balance_denial")).toContainText("Portfolio demo");
+
+  await page.getByTestId("guided-load-demo-hc_showcase_payer_balance_denial").click();
+  await expect(page.getByRole("button", { name: /Module 2\s+Fix/i })).toBeVisible({ timeout: 60_000 });
+  await page.getByRole("button", { name: /Module 1\s+Analyze/i }).click();
+  await expect(page.getByTestId("guided-module1-outcome-summary")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("What Module 1 learned", { exact: true })).toBeVisible();
+  await expect(page.getByText("Row meaning", { exact: true })).toBeVisible();
+  await expect(page.getByText("Candidate measures", { exact: true })).toBeVisible();
+  await expect(page.getByText("Protected fields", { exact: true })).toBeVisible();
   expect(hydrationErrors).toEqual([]);
 });
 
@@ -2064,7 +2132,8 @@ test("xlsx upload recovers from profile failure and retries with workbook contex
 
   await gotoClassicHome(page);
   await openReferenceDatasetDisclosure(page);
-  await expect(page.getByRole("button", { name: /Healthcare \(Recommended\)/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Auto-detect \(Recommended\)/i })).toBeVisible();
+  await expect(page.locator("button").filter({ hasText: "Healthcare" }).filter({ hasText: "Demo-optimized lens" })).toBeVisible();
 
   await page.getByLabel("Choose dataset").setInputFiles({
     name: "synthetic_ehr_extract_5000_rows.xlsx",
@@ -2086,6 +2155,69 @@ test("xlsx upload recovers from profile failure and retries with workbook contex
   await expect(page.getByRole("heading", { name: "Review the repair strategy" })).toBeVisible();
   await expect(page).toHaveURL(/step=repair/);
   expect(maximumUpdateDepthErrors).toEqual([]);
+});
+
+test("dataset picker routes semantic workbook uploads to module-local sidecar guidance", async ({ page }) => {
+  const snapshots = buildMockSnapshots();
+  let currentSnapshot: Record<string, unknown> = {
+    ...structuredClone(snapshots.upload),
+    session: {
+      ...(asRecord(snapshots.upload.session) ?? {}),
+      stage: "created",
+      upload_name: null,
+      raw_upload_available: false,
+      semantic_pack_available: false,
+      semantic_pack_name: null,
+    },
+    ingestion_preview: null,
+    profile: null,
+    repair_plan: null,
+  };
+  const semanticPackSnapshot = {
+    ...currentSnapshot,
+    session: {
+      ...(asRecord(currentSnapshot.session) ?? {}),
+      stage: "semantic_pack_uploaded",
+      semantic_pack_available: true,
+      semantic_pack_name: "enterprise_semantic_pack.xlsx",
+    },
+    semantic_pack: {
+      workbook_name: "enterprise_semantic_pack.xlsx",
+      semantic_objects: [],
+      governed_kpis: [],
+      validation_notes: [],
+    },
+  };
+
+  await installMockWorkflowRoutes(page, {
+    currentSnapshot: () => currentSnapshot,
+    onCreateSession: () => currentSnapshot,
+    onFetchSession: () => currentSnapshot,
+    onUpload: () => {
+      currentSnapshot = semanticPackSnapshot;
+      return currentSnapshot;
+    },
+    onProfileSuccess: () => currentSnapshot,
+    onRepairPlanSuccess: () => currentSnapshot,
+  });
+
+  await page.goto("/?view=guided&step=upload");
+  await expect(page.getByTestId("guided-upload-step")).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel("Choose dataset").setInputFiles({
+    name: "enterprise_semantic_pack.xlsx",
+    mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    buffer: Buffer.from("fake semantic workbook bytes"),
+  });
+
+  await expect(
+    page
+      .getByTestId("guided-upload-step")
+      .getByText("enterprise_semantic_pack.xlsx was attached as metadata, not profiled as the source dataset.")
+      .first(),
+  ).toBeVisible();
+  await expect(page.getByTestId("guided-upload-step").getByText("Load or upload the source dataset next.").first()).toBeVisible();
+  await expect(page.getByTestId("guided-upload-step").getByText("Raw dataset is still empty for this session.").first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Module 2\s+Fix/i })).toBeDisabled();
 });
 
 test("repair strategist blocked flow exposes module-local retry state", async ({ page }) => {
@@ -3288,6 +3420,7 @@ async function installMockWorkflowRoutes(
     currentSnapshot,
     onCreateSession,
     onFetchSession,
+    onUpload,
     onProfileSuccess,
     onRepairPlanSuccess,
     onApproveRepairs,
@@ -3295,12 +3428,15 @@ async function installMockWorkflowRoutes(
     onReportIntentDraft,
     onReportSuggestions,
     onWorkingLayerPreview,
+    onLoadDemo,
+    demoDatasets,
     profileFailure,
     repairPlanFailure,
   }: {
     currentSnapshot: () => Record<string, unknown>;
     onCreateSession: () => Record<string, unknown>;
     onFetchSession: () => Record<string, unknown>;
+    onUpload?: () => Record<string, unknown>;
     onProfileSuccess: () => Record<string, unknown>;
     onRepairPlanSuccess: () => Record<string, unknown>;
     onApproveRepairs?: (payload: Record<string, unknown>) => Record<string, unknown>;
@@ -3308,6 +3444,8 @@ async function installMockWorkflowRoutes(
     onReportIntentDraft?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
     onReportSuggestions?: (payload: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>;
     onWorkingLayerPreview?: (requestUrl: URL) => Record<string, unknown>;
+    onLoadDemo?: (datasetId: string) => Record<string, unknown>;
+    demoDatasets?: Record<string, unknown>[];
     profileFailure?: () => boolean;
     repairPlanFailure?: () => boolean;
   },
@@ -3316,7 +3454,7 @@ async function installMockWorkflowRoutes(
   const activeSnapshot = () => snapshotOverride ?? currentSnapshot();
 
   await page.route(/\/api\/reference\/demo-datasets$/, async (route) => {
-    await json(route, { datasets: [] });
+    await json(route, { datasets: demoDatasets ?? [] });
   });
 
   await page.route(/\/api\/sessions$/, async (route) => {
@@ -3352,7 +3490,13 @@ async function installMockWorkflowRoutes(
   });
 
   await page.route(/\/api\/sessions\/[^/]+\/upload$/, async (route) => {
-    snapshotOverride = activeSnapshot();
+    snapshotOverride = onUpload ? onUpload() : activeSnapshot();
+    await json(route, snapshotOverride);
+  });
+
+  await page.route(/\/api\/sessions\/[^/]+\/load-demo\/[^/]+$/, async (route) => {
+    const datasetId = new URL(route.request().url()).pathname.split("/").pop() ?? "";
+    snapshotOverride = onLoadDemo ? onLoadDemo(datasetId) : activeSnapshot();
     await json(route, snapshotOverride);
   });
 

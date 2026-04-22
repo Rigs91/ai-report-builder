@@ -79,15 +79,17 @@ const DOMAIN_CHOICES: Array<{
   {
     id: "healthcare",
     label: "Healthcare",
-    detail: "Optimizes profiling for encounter, clinical, and revenue-cycle extracts.",
-    recommended: true,
+    detail: "Demo-optimized lens for encounter, clinical, and revenue-cycle extracts.",
   },
   {
     id: "auto",
     label: "Auto-detect",
-    detail: "Lets the profiler infer the domain from the workbook structure and field names.",
+    detail: "Recommended default. Lets the profiler infer the domain from the workbook structure and field names.",
+    recommended: true,
   },
 ];
+
+const PORTFOLIO_DEMO_IDS = new Set(["hc_showcase_payer_balance_denial", "hc_upload_wait_by_patient_segment"]);
 
 function moduleIssueMessage(issue: ModuleIssue | null): string | null {
   if (!issue) {
@@ -141,6 +143,12 @@ export function UploadStep({
   const uploadControlsDisabled = isBusy || isLoadingDemo || isUploadingSemanticPack;
 
   function demoButtonLabel(demo: DemoDatasetInfo) {
+    if (demo.dataset_id === "hc_showcase_payer_balance_denial") {
+      return "Try payer balance demo";
+    }
+    if (demo.dataset_id === "hc_upload_wait_by_patient_segment") {
+      return "Try ED wait-time demo";
+    }
     if (demo.dataset_id === "messy_healthcare_utilization") {
       return "Try messy healthcare demo";
     }
@@ -269,8 +277,8 @@ export function UploadStep({
                 />
               </div>
               <p className="mt-2 text-sm leading-7 text-muted">
-                Active guided lenses are Healthcare and Auto-detect. Other packs are not part of the runnable workflow yet,
-                so they stay out of the main choice set.
+                Auto-detect is the general default. The healthcare lens is available when you want the demo-optimized
+                encounter, clinical, and revenue-cycle interpretation.
               </p>
             </div>
             <Badge tone={preferredDomain === "healthcare" ? "accent" : "neutral"}>
@@ -563,7 +571,9 @@ export function UploadStep({
                     <p className="text-sm font-semibold text-foreground">{demo.title}</p>
                     <p className="mt-1 text-sm leading-6 text-muted">{demo.description}</p>
                   </div>
-                  <Badge tone="accent">{demo.dataset_id}</Badge>
+                  <Badge tone={PORTFOLIO_DEMO_IDS.has(demo.dataset_id) ? "accent" : "neutral"}>
+                    {PORTFOLIO_DEMO_IDS.has(demo.dataset_id) ? "Portfolio demo" : demo.dataset_id}
+                  </Badge>
                 </div>
                 {(demo.acceptable_report_archetypes ?? []).length > 0 ? (
                   <div className="mt-3 flex flex-wrap gap-2">

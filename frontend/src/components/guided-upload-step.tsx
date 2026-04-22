@@ -24,15 +24,26 @@ const DOMAIN_CHOICES: Array<{
   {
     id: "healthcare",
     label: "Healthcare",
-    detail: "Optimizes profiling for encounter, clinical, and revenue-cycle extracts.",
-    recommended: true,
+    detail: "Demo-optimized lens for encounter, clinical, and revenue-cycle extracts.",
   },
   {
     id: "auto",
     label: "Auto-detect",
-    detail: "Lets the profiler infer the best domain lens from workbook structure and field names.",
+    detail: "Recommended default. Lets the profiler infer the best domain lens from workbook structure and field names.",
+    recommended: true,
   },
 ];
+
+const PORTFOLIO_DEMO_IDS = new Set(["hc_showcase_payer_balance_denial", "hc_upload_wait_by_patient_segment"]);
+
+function demoBadgeLabel(datasetId: string): string {
+  return PORTFOLIO_DEMO_IDS.has(datasetId) ? "Portfolio demo" : "Reference";
+}
+
+function summarizeList(values: string[] | undefined, emptyLabel: string, limit = 4): string {
+  const cleaned = (values ?? []).filter(Boolean).slice(0, limit);
+  return cleaned.length > 0 ? cleaned.join(", ") : emptyLabel;
+}
 
 export function GuidedUploadStep({
   profile,
@@ -75,6 +86,7 @@ export function GuidedUploadStep({
   const demoOptions = useMemo(() => demoDatasets.slice(0, 4), [demoDatasets]);
   const semanticWorkbookName = semanticPackName ?? semanticPack?.workbook_name ?? null;
   const uploadControlsDisabled = isBusy || isLoadingDemo || isUploadingSemanticPack;
+  const canRetryProfile = moduleIssue?.kind === "profile_failed" && onRetryProfile;
 
   async function handleFileChange(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -166,7 +178,7 @@ export function GuidedUploadStep({
             <div className="space-y-2">
               <p className="font-semibold text-foreground">{moduleIssue.message}</p>
               {moduleIssue.retry_hint ? <p>{moduleIssue.retry_hint}</p> : null}
-              {onRetryProfile ? (
+              {canRetryProfile ? (
                 <Button
                   variant="secondary"
                   data-testid="guided-retry-profile"
@@ -175,6 +187,15 @@ export function GuidedUploadStep({
                 >
                   {moduleIssue.retry_label}
                 </Button>
+              ) : null}
+              {moduleIssue.details?.length ? (
+                <div className="space-y-1">
+                  {moduleIssue.details.slice(0, 3).map((detail) => (
+                    <p key={detail} className="text-xs leading-5 text-muted">
+                      {detail}
+                    </p>
+                  ))}
+                </div>
               ) : null}
             </div>
           </div>
@@ -240,7 +261,9 @@ export function GuidedUploadStep({
                       <p className="text-sm font-semibold text-foreground">{demo.title}</p>
                       <p className="mt-1 text-sm leading-6 text-muted">{demo.description}</p>
                     </div>
-                    <Badge tone="neutral">Reference</Badge>
+                    <Badge tone={PORTFOLIO_DEMO_IDS.has(demo.dataset_id) ? "accent" : "neutral"}>
+                      {demoBadgeLabel(demo.dataset_id)}
+                    </Badge>
                   </div>
                 </button>
               ))}
@@ -282,6 +305,33 @@ export function GuidedUploadStep({
                   value={formatNumber(readinessSummary?.column_count ?? profile.column_count ?? profile.field_profiles?.length ?? 0)}
                   helper="Columns identified during profiling."
                 />
+              </div>
+
+              <div className="rounded-[22px] border border-line bg-surface p-4" data-testid="guided-module1-outcome-summary">
+                <div className="flex items-center gap-2">
+                  <Layers3 className="h-4 w-4 text-accent" />
+                  <p className="text-sm font-semibold text-foreground">What Module 1 learned</p>
+                </div>
+                <div className="mt-3 grid gap-3 md:grid-cols-2">
+                  <GuidedFact label="Row meaning" value={profile.row_meaning ?? "Not resolved yet"} />
+                  <GuidedFact label="Extract family" value={sentenceCase(profile.extract_family ?? "pending")} />
+                  <GuidedFact
+                    label="Candidate measures"
+                    value={summarizeList(profile.candidate_measures, "No measures selected yet")}
+                  />
+                  <GuidedFact
+                    label="Candidate dimensions"
+                    value={summarizeList(profile.candidate_dimensions, "No dimensions selected yet")}
+                  />
+                  <GuidedFact
+                    label="Time fields"
+                    value={summarizeList(profile.candidate_time_fields, "No time fields selected yet")}
+                  />
+                  <GuidedFact
+                    label="Protected fields"
+                    value={summarizeList(profile.protected_fields, "No protected fields identified")}
+                  />
+                </div>
               </div>
 
               <div className="grid gap-4 lg:grid-cols-2">
@@ -351,6 +401,15 @@ function GuidedStat({ label, value, helper }: { label: string; value: string; he
       <p className="text-xs uppercase tracking-[0.16em] text-muted">{label}</p>
       <p className="mt-2 text-lg font-semibold text-foreground">{value}</p>
       <p className="mt-2 text-sm leading-6 text-muted">{helper}</p>
+    </div>
+  );
+}
+
+function GuidedFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-[18px] bg-white/70 px-3 py-3">
+      <p className="text-[11px] uppercase tracking-[0.16em] text-muted">{label}</p>
+      <p className="mt-2 text-sm leading-6 text-foreground">{value}</p>
     </div>
   );
 }

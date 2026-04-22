@@ -743,6 +743,7 @@ def test_session_auto_revision_skips_warn_only_local_qwen32_narrative_rewrite() 
 
 
 def test_report_follow_up_supports_report_dataset_actionable_revision_and_unsupported_outcomes(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MODULE3_LLM_TEST_MODE", "fixture")
     client = TestClient(app)
     session_id = _build_generated_demo_report_session(client)
 
